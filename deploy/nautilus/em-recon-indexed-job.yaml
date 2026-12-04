@@ -1,0 +1,107 @@
+# Set the namespace, pinned image, immutable prefixes, and release metadata before applying.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: em-recon
+spec:
+  completionMode: Indexed
+  completions: 8
+  parallelism: 4
+  backoffLimit: 12
+  activeDeadlineSeconds: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      # Optional: select an eligible product with enough VRAM for the configured tiles.
+      # nodeSelector:
+      #   nvidia.com/gpu.product: NVIDIA-RTX-A6000
+      containers:
+        - name: reconstruct
+          # Build with em-recon, CUDA PyTorch, CuPy, cuCIM and s5cmd; pin by digest.
+          image: registry.example.org/em-recon:replace-with-pinned-image
+          terminationMessagePolicy: FallbackToLogsOnError
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              mkdir -p /scratch/input
+              s5cmd --endpoint-url "$S3_ENDPOINT_URL" head "$INPUT_READY_URI"
+              s5cmd --endpoint-url "$S3_ENDPOINT_URL" cp "${INPUT_VOLUME_URI%/}/*" /scratch/input/
+              s5cmd --endpoint-url "$S3_ENDPOINT_URL" cp "$MODEL_URI" /scratch/model.pt
+              em-recon run --config /config/pipeline.yaml --input-store /scratch/input \
+                --output-store "/shared/$RUN_ID/shards" --checkpoint-dir "/shared/$RUN_ID/checkpoints" \
+                --dataset-id "$DATASET_ID" --revision "$REVISION" --license "$DATA_LICENSE" \
+                --model /scratch/model.pt --model-revision "$MODEL_BLAKE3" \
+                --orchestrator k8s_indexed --layer-uri "$SYNDB_LAYER_URI"
+          envFrom:
+            - secretRef:
+                name: em-recon-s3-credentials  # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+          env:
+            - name: JOB_COMPLETION_INDEX
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['batch.kubernetes.io/job-completion-index']
+            - name: JOB_COMPLETION_COUNT
+              value: '8'  # Keep equal to spec.completions.
+            - name: S3_ENDPOINT_URL
+              value: https://s3.example.org
+            - name: INPUT_VOLUME_URI
+              value: s3://syndb-etl/pinned-input/volume
+            - name: INPUT_READY_URI
+              value: s3://syndb-etl/pinned-input/.ready
+            - name: MODEL_URI
+              value: s3://syndb-etl/models/replace/model.pt
+            - name: MODEL_BLAKE3
+              value: replace-with-model-blake3
+            # For BossDB inputs, supply the pinned export prefix above; the Job
+            # does not fetch live slices or require a BossDB write credential.
+            - name: BOSSDB_SOURCE_URI
+              value: ''
+            - name: RUN_ID
+              value: replace-with-unique-run-id
+            - name: DATASET_ID
+              value: replace-with-dataset-id
+            - name: REVISION
+              value: replace-with-pinned-source-revision
+            - name: DATA_LICENSE
+              value: replace-with-dataset-license
+            - name: SYNDB_LAYER_URI
+              value: s3://syndb-etl/pinned-release/segmentation
+          resources:
+            requests:
+              cpu: '5'
+              memory: 30Gi
+              ephemeral-storage: 30Gi
+              nvidia.com/gpu: '1'
+            limits:
+              cpu: '6'
+              memory: 36Gi  # 28 GiB process + up to 8 GiB dshm.
+              ephemeral-storage: 36Gi
+              nvidia.com/gpu: '1'
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: scratch, mountPath: /scratch}
+            - {name: checkpoints, mountPath: /shared}
+            - {name: dshm, mountPath: /dev/shm}
+      volumes:
+        - name: config
+          configMap:
+            name: em-recon-config  # Include pipeline.yaml.
+        - name: checkpoints
+          persistentVolumeClaim:
+            claimName: em-recon-shared-rwx  # Durable shared filesystem with POSIX locks.
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Gi
+        - name: scratch
+          emptyDir:
+            sizeLimit: 30Gi
+          # For larger input stores replace emptyDir with per-pod RWO scratch:
+          # ephemeral:
+          #   volumeClaimTemplate:
+          #     spec:
+          #       accessModes: [ReadWriteOnce]
+          #       storageClassName: linstor-csus
+          #       resources:
+          #         requests: {storage: 100Gi}

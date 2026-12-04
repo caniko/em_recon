@@ -1,0 +1,3 @@
+anisotropy:
+  voxel_resolution_nm: [8.0, 8.0, 8.0]
+  voxel_offset: [0, 0, 0]
