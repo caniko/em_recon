@@ -36,7 +36,9 @@ def require_roi_coverage(path: Path, origin: Index3, shape: Index3) -> None:
     )
     for chunk in product(*axes):
         if chunk not in written:
-            raise ValueError(f"ROI intersects unwritten continuous chunk at {chunk}; finalize the volume or use a covered ROI")
+            raise ValueError(
+                f"ROI intersects unwritten continuous chunk at {chunk}; finalize the volume or use a covered ROI"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,9 +50,21 @@ class SparseROIAvailability:
 def check_sparse_roi_gpu_availability() -> SparseROIAvailability:
     diagnostics: dict[str, str] = {}
     for key, module, guidance in (
-        ("torch+cuda", "torch", "Install CUDA PyTorch from https://pytorch.org/get-started/locally/ and expose an NVIDIA GPU."),
-        ("fvdb", "fvdb", "Install an fvdb-core wheel matching your CUDA and PyTorch versions: https://fvdb-core.readthedocs.io/"),
-        ("kaolin", "kaolin.non_commercial", "Install the matching Kaolin wheel with FlexiCubes: https://kaolin.readthedocs.io/en/latest/notes/installation.html"),
+        (
+            "torch+cuda",
+            "torch",
+            "Install CUDA PyTorch from https://pytorch.org/get-started/locally/ and expose an NVIDIA GPU.",
+        ),
+        (
+            "fvdb",
+            "fvdb",
+            "Install an fvdb-core wheel matching your CUDA and PyTorch versions: https://fvdb-core.readthedocs.io/",
+        ),
+        (
+            "kaolin",
+            "kaolin.non_commercial",
+            "Install the matching Kaolin wheel with FlexiCubes: https://kaolin.readthedocs.io/en/latest/notes/installation.html",
+        ),
     ):
         try:
             package = import_module(module)
@@ -92,8 +106,9 @@ def _lift(mask: NDArray[np.bool_], resolution: Length3, band: float) -> FloatArr
     return np.clip(outside, -band, band).astype(np.float32)
 
 
-def _cpu_refine(field: FloatArray, active: NDArray[np.bool_], resolution: Length3,
-                iterations: int) -> float:
+def _cpu_refine(
+    field: FloatArray, active: NDArray[np.bool_], resolution: Length3, iterations: int
+) -> float:
     # Explicit curvature flow and signed Eikonal reinitialization. Clamp the
     # update at each original sample sign so thin features cannot disappear.
     initial = field[active]
@@ -105,16 +120,24 @@ def _cpu_refine(field: FloatArray, active: NDArray[np.bool_], resolution: Length
         if iteration == iterations:
             return float(np.mean(residual**2))
         denom = np.maximum(norm, 1e-6)
-        curvature = sum(np.gradient(g / denom, step, axis=i)
-                        for i, (g, step) in enumerate(zip(grad, resolution, strict=True)))
-        proposal = field[active] + 0.08 * h * (h * curvature[active] * norm[active]
-                                               - np.sign(initial) * residual)
-        low, high = np.minimum(initial * 1.5, initial * 0.5), np.maximum(initial * 1.5, initial * 0.5)
+        curvature = sum(
+            np.gradient(g / denom, step, axis=i)
+            for i, (g, step) in enumerate(zip(grad, resolution, strict=True))
+        )
+        proposal = field[active] + 0.08 * h * (
+            h * curvature[active] * norm[active] - np.sign(initial) * residual
+        )
+        low, high = (
+            np.minimum(initial * 1.5, initial * 0.5),
+            np.maximum(initial * 1.5, initial * 0.5),
+        )
         field[active] = np.clip(proposal, low, high)
     raise AssertionError("unreachable")
 
 
-def _tetrahedra(field: FloatArray, cells: NDArray[np.intp]) -> tuple[NDArray[np.float64], NDArray[np.uint32]]:
+def _tetrahedra(
+    field: FloatArray, cells: NDArray[np.intp]
+) -> tuple[NDArray[np.float64], NDArray[np.uint32]]:
     """Consistent Freudenthal subdivision; adjacent cells share indexed edge vertices."""
     edge_vertices: dict[tuple[int, int], int] = {}
     vertices: list[NDArray[np.float64]] = []
@@ -149,11 +172,18 @@ def _tetrahedra(field: FloatArray, cells: NDArray[np.intp]) -> tuple[NDArray[np.
             for a, b, c in triangles:
                 normal = np.cross(vertices[b] - vertices[a], vertices[c] - vertices[a])
                 faces.append((a, b, c) if normal @ direction > 0 else (a, c, b))
-    return np.asarray(vertices, dtype=np.float64).reshape(-1, 3), np.asarray(faces, dtype=np.uint32).reshape(-1, 3)
+    return np.asarray(vertices, dtype=np.float64).reshape(-1, 3), np.asarray(
+        faces, dtype=np.uint32
+    ).reshape(-1, 3)
 
 
-def _gpu_extract(field: FloatArray, active: NDArray[np.bool_], cells: NDArray[np.intp],
-                 resolution: Length3, iterations: int) -> tuple[Any, Any, float]:
+def _gpu_extract(
+    field: FloatArray,
+    active: NDArray[np.bool_],
+    cells: NDArray[np.intp],
+    resolution: Length3,
+    iterations: int,
+) -> tuple[Any, Any, float]:
     torch = import_module("torch")
     fvdb = import_module("fvdb")
     flexicubes: Any = import_module("kaolin.non_commercial").FlexiCubes
@@ -163,7 +193,11 @@ def _gpu_extract(field: FloatArray, active: NDArray[np.bool_], cells: NDArray[np
     ijk = grid.ijk.jdata
 
     def lookup(query: Any) -> Any:
-        return grid.ijk_to_index(fvdb.JaggedTensor([query.reshape(-1, 3).contiguous()])).jdata.reshape(query.shape[:-1]).long()
+        return (
+            grid.ijk_to_index(fvdb.JaggedTensor([query.reshape(-1, 3).contiguous()]))
+            .jdata.reshape(query.shape[:-1])
+            .long()
+        )
 
     step = torch.tensor(resolution[::-1], device="cuda")
     original = torch.empty(len(xyz), device="cuda")
@@ -197,7 +231,10 @@ def _gpu_extract(field: FloatArray, active: NDArray[np.bool_], cells: NDArray[np
     cubes = lookup(sorted_cells[:, None, :] + extractor.cube_corners.to(torch.int32)[None, :, :])
     values = original.clone().requires_grad_()
     vertices = ijk.float() * step
-    low, high = torch.minimum(original * 0.5, original * 1.5), torch.maximum(original * 0.5, original * 1.5)
+    low, high = (
+        torch.minimum(original * 0.5, original * 1.5),
+        torch.maximum(original * 0.5, original * 1.5),
+    )
     optimizer = torch.optim.Adam([values], lr=0.025 * min(resolution))
 
     def regularization() -> tuple[Any, Any]:
@@ -211,8 +248,12 @@ def _gpu_extract(field: FloatArray, active: NDArray[np.bool_], cells: NDArray[np
         diagonal = (plus + minus - 2 * values[has_stencil, None]) / step.square()
         parallel = (diagonal * grad.square()).sum(dim=1)
         for a, b, corners in mixed:
-            derivative = (values[corners[:, 0]] - values[corners[:, 1]]
-                          - values[corners[:, 2]] + values[corners[:, 3]]) / (4 * step[a] * step[b])
+            derivative = (
+                values[corners[:, 0]]
+                - values[corners[:, 1]]
+                - values[corners[:, 2]]
+                + values[corners[:, 3]]
+            ) / (4 * step[a] * step[b])
             parallel = parallel + 2 * grad[:, a] * grad[:, b] * derivative
         safe = norm.clamp_min(1e-3)
         curvature = (diagonal.sum(dim=1) - parallel / safe.square()) / safe
@@ -220,11 +261,14 @@ def _gpu_extract(field: FloatArray, active: NDArray[np.bool_], cells: NDArray[np
 
     mixed = []
     for a, b in ((0, 1), (0, 2), (1, 2)):
-        offsets = torch.stack((basis[a] + basis[b], basis[a] - basis[b], -basis[a] + basis[b], -basis[a] - basis[b]))
+        offsets = torch.stack(
+            (basis[a] + basis[b], basis[a] - basis[b], -basis[a] + basis[b], -basis[a] - basis[b])
+        )
         indices = lookup(ijk[has_stencil, None, :] + offsets[None, :, :])
         # Missing diagonal support gives a zero mixed derivative at the band edge.
-        indices = torch.where((indices >= 0).all(dim=1, keepdim=True), indices,
-                              torch.where(has_stencil)[0][:, None])
+        indices = torch.where(
+            (indices >= 0).all(dim=1, keepdim=True), indices, torch.where(has_stencil)[0][:, None]
+        )
         mixed.append((a, b, indices))
     for _ in range(iterations):
         optimizer.zero_grad()
@@ -244,11 +288,17 @@ def _gpu_extract(field: FloatArray, active: NDArray[np.bool_], cells: NDArray[np
 
 
 def mesh_sparse_roi(
-    object_ids: Sequence[int], origin_zyx: Index3, shape_zyx: Index3, resolution_nm: Length3, *,
+    object_ids: Sequence[int],
+    origin_zyx: Index3,
+    shape_zyx: Index3,
+    resolution_nm: Length3,
+    *,
     labels: NDArray[np.generic] | None = None,
     continuous: FloatArray | Mapping[int, FloatArray] | None = None,
-    field_kind: Literal["sdf", "logits"] = "sdf", band_nm: float | None = None,
-    backend: ROIBackend = "cpu_narrowband_sdf", iterations: int = 3,
+    field_kind: Literal["sdf", "logits"] = "sdf",
+    band_nm: float | None = None,
+    backend: ROIBackend = "cpu_narrowband_sdf",
+    iterations: int = 3,
     voxel_offset: Index3 = (0, 0, 0),
 ) -> dict[int, tuple[TriangleMesh, ROIMeshTelemetry]]:
     """Mesh already cropped ZYX arrays. Output vertices are XYZ in nanometers.
@@ -258,10 +308,19 @@ def mesh_sparse_roi(
     Surfaces cut by the ROI are not capped. Logit units are scaled locally to
     approximate distance, without moving the original edge zero crossings.
     """
-    if (not object_ids or min(object_ids) <= 0 or len(set(object_ids)) != len(object_ids)
-            or (labels is None) == (continuous is None) or min(shape_zyx) < 2
-            or min(resolution_nm) <= 0 or not np.isfinite(resolution_nm).all() or iterations < 0):
-        raise ValueError("expected unique positive objects, one ROI input, finite spacing and a nonnegative iteration count")
+    if (
+        not object_ids
+        or min(object_ids) <= 0
+        or len(set(object_ids)) != len(object_ids)
+        or (labels is None) == (continuous is None)
+        or min(shape_zyx) < 2
+        or min(resolution_nm) <= 0
+        or not np.isfinite(resolution_nm).all()
+        or iterations < 0
+    ):
+        raise ValueError(
+            "expected unique positive objects, one ROI input, finite spacing and a nonnegative iteration count"
+        )
     if labels is not None and (labels.shape != shape_zyx or labels.dtype.kind not in "biu"):
         raise ValueError("label ROI must be an integer or boolean array matching shape_zyx")
     if isinstance(continuous, np.ndarray) and len(object_ids) != 1:
@@ -269,7 +328,9 @@ def mesh_sparse_roi(
     if backend == "gpu_sparse_roi":
         status = check_sparse_roi_gpu_availability()
         if not status.available:
-            raise RuntimeError("; ".join(f"{key}: {value}" for key, value in status.diagnostics.items()))
+            raise RuntimeError(
+                "; ".join(f"{key}: {value}" for key, value in status.diagnostics.items())
+            )
     band = 2 * max(resolution_nm) if band_nm is None else band_nm
     if not np.isfinite(band) or band <= 0:
         raise ValueError("band_nm must be positive and finite")
@@ -281,8 +342,15 @@ def mesh_sparse_roi(
             field = _lift(labels == label, resolution_nm, band)
         else:
             source = continuous[label] if isinstance(continuous, Mapping) else continuous
-            if source is None or source.dtype != np.float32 or source.shape != shape_zyx or not np.isfinite(source).all():
-                raise ValueError("continuous ROI fields must be finite float32 arrays matching shape_zyx")
+            if (
+                source is None
+                or source.dtype != np.float32
+                or source.shape != shape_zyx
+                or not np.isfinite(source).all()
+            ):
+                raise ValueError(
+                    "continuous ROI fields must be finite float32 arrays matching shape_zyx"
+                )
             field = source.copy() if field_kind == "sdf" else -source
         field[field == 0] = np.finfo(np.float32).eps * min(resolution_nm)
         cells = _surface_cells(field)
@@ -295,7 +363,11 @@ def mesh_sparse_roi(
             if scale > 0:
                 field /= scale
         # A truncated field can be flat outside the band at a value below band_nm.
-        active = ndimage.distance_transform_edt(~surface, sampling=resolution_nm) < band if len(cells) else surface
+        active = (
+            ndimage.distance_transform_edt(~surface, sampling=resolution_nm) < band
+            if len(cells)
+            else surface
+        )
         active |= ndimage.binary_dilation(surface, iterations=2)
         np.clip(field, -band, band, out=field, where=~surface)
         count = np.count_nonzero(active)
@@ -313,8 +385,13 @@ def mesh_sparse_roi(
                 verts, faces = _tetrahedra(field, cells)
                 faces = faces[:, ::-1]  # Coordinate permutation reverses orientation.
             else:
-                verts, faces, _, _ = marching_cubes(field, level=0, allow_degenerate=False, gradient_direction="ascent")
+                verts, faces, _, _ = marching_cubes(
+                    field, level=0, allow_degenerate=False, gradient_direction="ascent"
+                )
             verts = verts[:, ::-1] * spacing + shift
         mesh = TriangleMesh(label, verts, faces.astype(np.uint32, copy=False))
-        output[label] = mesh, ROIMeshTelemetry(float(surface.mean()), 1 - count / field.size, residual, backend)
+        output[label] = (
+            mesh,
+            ROIMeshTelemetry(float(surface.mean()), 1 - count / field.size, residual, backend),
+        )
     return output

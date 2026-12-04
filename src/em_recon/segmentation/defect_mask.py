@@ -15,8 +15,12 @@ from em_recon.segmentation.models import SHORT_RANGE_OFFSETS, edge_slices
 
 
 def detect_defects(
-    raw_em: Any, low_thresh: float = 96, high_thresh: float = 250, min_slice_std: float = 1,
-    *, slice_defect_flags: Any | None = None,
+    raw_em: Any,
+    low_thresh: float = 96,
+    high_thresh: float = 250,
+    min_slice_std: float = 1,
+    *,
+    slice_defect_flags: Any | None = None,
 ) -> Any:
     """Flag low-contrast or clipped slices and locally clipped pixels in input units."""
     if raw_em.ndim != 3 or low_thresh >= high_thresh or min_slice_std < 0:
@@ -32,7 +36,11 @@ def detect_defects(
 
 
 def compute_slice_defect_flags(
-    store: VolumeStore, chunk_shape: Index3, low_thresh: float, high_thresh: float, min_slice_std: float,
+    store: VolumeStore,
+    chunk_shape: Index3,
+    low_thresh: float,
+    high_thresh: float,
+    min_slice_std: float,
 ) -> np.ndarray:
     """Combine per-chunk ZYX statistics with parallel Welford updates per Z slice."""
     count = np.zeros(store.shape[0], dtype=np.int64)
@@ -56,7 +64,9 @@ def compute_slice_defect_flags(
 
 
 def apply_defect_mask_to_affinities(
-    affinities: Any, defect_mask: Any, offsets: tuple[Index3, ...] = SHORT_RANGE_OFFSETS,
+    affinities: Any,
+    defect_mask: Any,
+    offsets: tuple[Index3, ...] = SHORT_RANGE_OFFSETS,
 ) -> Any:
     """Zero affected CZYX affinity channels in-place; leave unrelated channels untouched."""
     if affinities.ndim != 4 or affinities.shape[0] < len(offsets):
@@ -66,9 +76,11 @@ def apply_defect_mask_to_affinities(
     else:
         torch = modules.get("torch")
         if torch is not None and isinstance(affinities, torch.Tensor):
-            mask = (torch.from_dlpack(defect_mask).to(device=affinities.device, dtype=torch.bool)
-                    if hasattr(defect_mask, "__cuda_array_interface__")
-                    else torch.as_tensor(defect_mask, dtype=torch.bool, device=affinities.device))
+            mask = (
+                torch.from_dlpack(defect_mask).to(device=affinities.device, dtype=torch.bool)
+                if hasattr(defect_mask, "__cuda_array_interface__")
+                else torch.as_tensor(defect_mask, dtype=torch.bool, device=affinities.device)
+            )
         else:
             cp = import_module("cupy")
             mask = cp.asarray(defect_mask, dtype=cp.bool_)

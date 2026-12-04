@@ -80,21 +80,35 @@ class KvikIOStore(VolumeStore):
 
     @classmethod
     def create(
-        cls, path: str | Path, shape: tuple[int, ...], dtype: DTypeLike, *,
-        resolution_nm: Length3, voxel_offset: Index3 = (0, 0, 0),
+        cls,
+        path: str | Path,
+        shape: tuple[int, ...],
+        dtype: DTypeLike,
+        *,
+        resolution_nm: Length3,
+        voxel_offset: Index3 = (0, 0, 0),
         io: IOConfig | None = None,
         layer_type: Literal["image", "segmentation"] = "image",
     ) -> Self:
         store = super().create(
-            path, shape, dtype, resolution_nm=resolution_nm, voxel_offset=voxel_offset,
-            io=io, layer_type=layer_type,
+            path,
+            shape,
+            dtype,
+            resolution_nm=resolution_nm,
+            voxel_offset=voxel_offset,
+            io=io,
+            layer_type=layer_type,
         )
         store._configure(io)
         return store
 
     @classmethod
     def open(
-        cls, path: str | Path, *, format: StorageFormat | None = None, io: IOConfig | None = None,
+        cls,
+        path: str | Path,
+        *,
+        format: StorageFormat | None = None,
+        io: IOConfig | None = None,
         cuda_device_index: int | None = None,
     ) -> Self:
         store = super().open(path, format=format)
@@ -114,8 +128,10 @@ class KvikIOStore(VolumeStore):
         codecs = loads((self._array_path / "zarr.json").read_text())["codecs"]
         unsupported = [codec["name"] for codec in codecs if codec["name"] != "bytes"]
         if unsupported:
-            self.fallback_reason = (f"Zarr host-only or unverified GPU codecs: {', '.join(unsupported)}; "
-                                    "using TensorStore")
+            self.fallback_reason = (
+                f"Zarr host-only or unverified GPU codecs: {', '.join(unsupported)}; "
+                "using TensorStore"
+            )
             return
         try:
             import cupy
@@ -138,7 +154,9 @@ class KvikIOStore(VolumeStore):
             # Zarr's settings are process-wide. Capture the GPU prototype once and pass
             # it explicitly rather than leaving GPU mode enabled for unrelated arrays.
             with _zarr_setup_lock, zarr.config.enable_gpu():
-                prototype = _bind_prototype(default_buffer_prototype(), cupy, self._cuda_device_index)
+                prototype = _bind_prototype(
+                    default_buffer_prototype(), cupy, self._cuda_device_index
+                )
                 gds = zarr.open_array(store=GDSStore(root=self._array_path), mode="r+")
         except (ImportError, OSError, RuntimeError, AttributeError, NotImplementedError) as exc:
             self.fallback_reason = f"GDS unavailable: {type(exc).__name__}: {exc}"
@@ -168,5 +186,7 @@ class KvikIOStore(VolumeStore):
             super()._write(index, data)
             return
         self._gds_array.set_basic_selection(
-            index, self._cupy.asarray(data), prototype=self._prototype,
+            index,
+            self._cupy.asarray(data),
+            prototype=self._prototype,
         )

@@ -30,8 +30,12 @@ class SurfaceNetsOptions:
     extract_contacts: bool = True
 
     def __post_init__(self) -> None:
-        if (self.smoothing_iterations < 0 or self.apron < 0 or not 0 <= self.relaxation <= 1
-                or not 0 <= self.constraint_fraction < 0.5):
+        if (
+            self.smoothing_iterations < 0
+            or self.apron < 0
+            or not 0 <= self.relaxation <= 1
+            or not 0 <= self.constraint_fraction < 0.5
+        ):
             raise ValueError("invalid Surface Nets smoothing parameters")
 
 
@@ -42,8 +46,9 @@ class SurfaceNetsResult:
     backend: str
 
 
-def _smooth(centers: Vertices, quads: NDArray[np.uint32], spacing: Vertices,
-            options: SurfaceNetsOptions) -> Vertices:
+def _smooth(
+    centers: Vertices, quads: NDArray[np.uint32], spacing: Vertices, options: SurfaceNetsOptions
+) -> Vertices:
     if not options.smoothing_iterations:
         return centers
     edges = np.stack((quads, np.roll(quads, -1, axis=1)), axis=-1).reshape(-1, 2)
@@ -59,8 +64,13 @@ def _smooth(centers: Vertices, quads: NDArray[np.uint32], spacing: Vertices,
     return points
 
 
-def _numpy_net(labels: NDArray[np.uint64], spacing: Vertices, center_origin: Vertices,
-               options: SurfaceNetsOptions, core: tuple[Index3, Index3] | None) -> TriangleMesh:
+def _numpy_net(
+    labels: NDArray[np.uint64],
+    spacing: Vertices,
+    center_origin: Vertices,
+    options: SurfaceNetsOptions,
+    core: tuple[Index3, Index3] | None,
+) -> TriangleMesh:
     # Each changed primal edge emits one quad joining the centers of its four
     # incident dual cells. Its material pair (not a binary sign) owns the winding.
     xyz = labels.transpose(2, 1, 0)
@@ -91,7 +101,9 @@ def _numpy_net(labels: NDArray[np.uint64], spacing: Vertices, center_origin: Ver
             ownership.append(np.all((edge_position >= low) & (edge_position < high), axis=1))
     unique, inverse = np.unique(np.concatenate(quad_cells).ravel(), return_inverse=True)
     quads = inverse.reshape(-1, 4).astype(np.uint32)
-    centers = (np.column_stack(np.unravel_index(unique, cell_shape)) + 0.5) * spacing + center_origin
+    centers = (
+        np.column_stack(np.unravel_index(unique, cell_shape)) + 0.5
+    ) * spacing + center_origin
     points = _smooth(centers, quads, spacing, options) if len(centers) else centers
     boundary = np.concatenate(pairs)
     if ownership:
@@ -102,9 +114,13 @@ def _numpy_net(labels: NDArray[np.uint64], spacing: Vertices, center_origin: Ver
     return TriangleMesh(0, points, triangles, np.repeat(boundary, 2, axis=0))
 
 
-def _extract(labels: NDArray[np.uint64], resolution: Length3, origin: Index3,
-             options: SurfaceNetsOptions, core: tuple[Index3, Index3] | None = None,
-             ) -> tuple[TriangleMesh, str]:
+def _extract(
+    labels: NDArray[np.uint64],
+    resolution: Length3,
+    origin: Index3,
+    options: SurfaceNetsOptions,
+    core: tuple[Index3, Index3] | None = None,
+) -> tuple[TriangleMesh, str]:
     spacing = np.asarray(resolution[::-1], dtype=np.float64)
     center_origin = (np.asarray(origin[::-1]) + 0.5) * spacing
     vtk = None
@@ -124,13 +140,16 @@ def _extract(labels: NDArray[np.uint64], resolution: Length3, origin: Index3,
         unique = np.insert(unique, 0, 0)
         inverse += 1
     if len(unique) == 1:
-        return TriangleMesh(0, np.empty((0, 3)), np.empty((0, 3), np.uint32),
-                            np.empty((0, 2), np.uint64)), "vtk_surfacenets"
+        return TriangleMesh(
+            0, np.empty((0, 3)), np.empty((0, 3), np.uint32), np.empty((0, 2), np.uint64)
+        ), "vtk_surfacenets"
     image = vtk.vtkImageData()
     image.SetDimensions(*labels.shape[::-1])
     image.SetSpacing(*spacing)
     image.SetOrigin(*center_origin)
-    image.GetPointData().SetScalars(support.numpy_to_vtk(inverse.ravel().astype(np.uint32), deep=True))
+    image.GetPointData().SetScalars(
+        support.numpy_to_vtk(inverse.ravel().astype(np.uint32), deep=True)
+    )
     nets = vtk.vtkSurfaceNets3D()
     nets.SetInputData(image)
     nets.SetNumberOfLabels(len(unique) - 1)
@@ -149,8 +168,14 @@ def _extract(labels: NDArray[np.uint64], resolution: Length3, origin: Index3,
     nets.Update()
     poly = nets.GetOutput()
     vertices = support.vtk_to_numpy(poly.GetPoints().GetData()).astype(np.float64, copy=True)
-    faces = support.vtk_to_numpy(poly.GetPolys().GetConnectivityArray()).astype(np.uint32).reshape(-1, 3)
-    boundary = unique[support.vtk_to_numpy(poly.GetCellData().GetArray("BoundaryLabels")).astype(np.intp)]
+    faces = (
+        support.vtk_to_numpy(poly.GetPolys().GetConnectivityArray())
+        .astype(np.uint32)
+        .reshape(-1, 3)
+    )
+    boundary = unique[
+        support.vtk_to_numpy(poly.GetCellData().GetArray("BoundaryLabels")).astype(np.intp)
+    ]
     return TriangleMesh(0, vertices, faces, boundary), "vtk_surfacenets"
 
 
@@ -171,21 +196,32 @@ def _split(mesh: TriangleMesh, backend: str, extract_contacts: bool) -> SurfaceN
             incident.setdefault(b, []).append((selected, True))
             if extract_contacts:
                 shared = _compact(a, mesh.vertices_nm, mesh.faces[selected])
-                contacts[a, b] = ContactInterfaceMesh(a, b, shared.vertices_nm, shared.faces, shared.surface_area_nm2())
+                contacts[a, b] = ContactInterfaceMesh(
+                    a, b, shared.vertices_nm, shared.faces, shared.surface_area_nm2()
+                )
     for label, blocks in sorted(incident.items()):
-        faces = np.concatenate([mesh.faces[idx, ::-1] if flip else mesh.faces[idx] for idx, flip in blocks])
-        labels = np.concatenate([boundary[idx, ::-1] if flip else boundary[idx] for idx, flip in blocks])
+        faces = np.concatenate(
+            [mesh.faces[idx, ::-1] if flip else mesh.faces[idx] for idx, flip in blocks]
+        )
+        labels = np.concatenate(
+            [boundary[idx, ::-1] if flip else boundary[idx] for idx, flip in blocks]
+        )
         meshes[label] = _compact(label, mesh.vertices_nm, faces, labels)
     return SurfaceNetsResult(meshes, contacts, backend)
 
 
 def mesh_labels(
-    labels: NDArray[np.uint64], resolution_nm: Length3, *, voxel_offset: Index3 = (0, 0, 0),
+    labels: NDArray[np.uint64],
+    resolution_nm: Length3,
+    *,
+    voxel_offset: Index3 = (0, 0, 0),
     options: SurfaceNetsOptions | None = None,
 ) -> SurfaceNetsResult:
     options = options or SurfaceNetsOptions()
     net, backend = _extract(np.pad(labels, 1), (1, 1, 1), (-1, -1, -1), options)
-    return _split(_physical_mesh(net, resolution_nm, voxel_offset), backend, options.extract_contacts)
+    return _split(
+        _physical_mesh(net, resolution_nm, voxel_offset), backend, options.extract_contacts
+    )
 
 
 def _physical_mesh(mesh: TriangleMesh, resolution: Length3, offset: Index3) -> TriangleMesh:
@@ -193,7 +229,10 @@ def _physical_mesh(mesh: TriangleMesh, resolution: Length3, offset: Index3) -> T
 
 
 def mesh_volume_store(
-    store: VolumeStore, chunk_shape: Index3, *, options: SurfaceNetsOptions | None = None,
+    store: VolumeStore,
+    chunk_shape: Index3,
+    *,
+    options: SurfaceNetsOptions | None = None,
     weld_tolerance_nm: float = 1e-5,
 ) -> SurfaceNetsResult:
     """Extract halo tiles in voxel coordinates, weld, then apply the physical frame."""
@@ -213,17 +252,28 @@ def mesh_volume_store(
         # Exterior high planes belong to the final tile. Interior planes
         # belong to the upper tile, regardless of spacing or physical origin.
         upper = (x + sx < nx, y + sy < ny, z + sz < nz)
-        core = ((halo, halo, halo), (halo + sx + (not upper[0]),
-                                    halo + sy + (not upper[1]), halo + sz + (not upper[2])))
-        mesh, backend = _extract(tile.data.astype(np.uint64, copy=False), (1, 1, 1),
-                                 (z - halo, y - halo, x - halo), options, core)
+        core = (
+            (halo, halo, halo),
+            (halo + sx + (not upper[0]), halo + sy + (not upper[1]), halo + sz + (not upper[2])),
+        )
+        mesh, backend = _extract(
+            tile.data.astype(np.uint64, copy=False),
+            (1, 1, 1),
+            (z - halo, y - halo, x - halo),
+            options,
+            core,
+        )
         if backend == "vtk_surfacenets":
-            mesh = clip_mesh_to_core_box(mesh, (x, y, z), (x + sx, y + sy, z + sz),
-                                         exclude_upper=upper)
+            mesh = clip_mesh_to_core_box(
+                mesh, (x, y, z), (x + sx, y + sy, z + sz), exclude_upper=upper
+            )
         if len(mesh.faces):
             parts.append(mesh)
     if not parts:
         return SurfaceNetsResult({}, {}, backend)
     welded = weld_chunk_meshes(parts, weld_tolerance_nm / max(store.resolution_nm))
-    return _split(_physical_mesh(welded, store.resolution_nm, store.voxel_offset),
-                  backend, options.extract_contacts)
+    return _split(
+        _physical_mesh(welded, store.resolution_nm, store.voxel_offset),
+        backend,
+        options.extract_contacts,
+    )

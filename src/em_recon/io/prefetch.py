@@ -39,8 +39,14 @@ class PinnedPrefetcher(Iterator[TileBatch]):
     """
 
     def __init__(
-        self, store: VolumeStore, chunks: Iterable[Chunk], halo_zyx: Index3, *,
-        max_in_flight: int = 8, num_workers: int = 2, pin_memory: bool = True,
+        self,
+        store: VolumeStore,
+        chunks: Iterable[Chunk],
+        halo_zyx: Index3,
+        *,
+        max_in_flight: int = 8,
+        num_workers: int = 2,
+        pin_memory: bool = True,
         pad_mode: PadMode | Literal["clip"] = "reflect",
         hold_slots: bool = False,
     ) -> None:
@@ -75,7 +81,9 @@ class PinnedPrefetcher(Iterator[TileBatch]):
         return self
 
     def __exit__(
-        self, exc_type: type[BaseException] | None, exc: BaseException | None,
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
         self.close()
@@ -96,10 +104,14 @@ class PinnedPrefetcher(Iterator[TileBatch]):
         if self._pool is None and not self._closed:
             raise RuntimeError("enter the prefetcher context before iterating")
         with self._condition:
-            self._condition.wait_for(lambda: (
-                self._closed or self._error is not None or not self._queue.empty()
-                or self._remaining == 0
-            ))
+            self._condition.wait_for(
+                lambda: (
+                    self._closed
+                    or self._error is not None
+                    or not self._queue.empty()
+                    or self._remaining == 0
+                )
+            )
             if self._closed:
                 raise StopIteration
             if self._error is not None:
@@ -127,9 +139,9 @@ class PinnedPrefetcher(Iterator[TileBatch]):
         try:
             while True:
                 with self._condition:
-                    self._condition.wait_for(lambda: (
-                        self._closed or self._error is not None or self._slots > 0
-                    ))
+                    self._condition.wait_for(
+                        lambda: self._closed or self._error is not None or self._slots > 0
+                    )
                     if self._closed or self._error is not None:
                         return
                     chunk = next(self._chunks, None)

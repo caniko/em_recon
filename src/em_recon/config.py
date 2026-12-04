@@ -20,8 +20,16 @@ StorageFormat: TypeAlias = Literal["zarr3", "precomputed"]
 InputPlatform: TypeAlias = Literal["local", "bossdb", "webknossos", "s3"]
 # SynDB UpstreamPlatform uses Rust serde's snake_case variant names.
 UpstreamPlatform: TypeAlias = Literal[
-    "boss_db", "web_knossos", "empiar", "brain_image_library", "bio_image_archive",
-    "dvid", "cave", "open_organelle", "neuro_morpho", "cil",
+    "boss_db",
+    "web_knossos",
+    "empiar",
+    "brain_image_library",
+    "bio_image_archive",
+    "dvid",
+    "cave",
+    "open_organelle",
+    "neuro_morpho",
+    "cil",
 ]
 Probability: TypeAlias = Annotated[float, Field(ge=0, le=1)]
 
@@ -61,8 +69,13 @@ class IOConfig(Settings):
 
     @model_validator(mode="after")
     def validate_shards(self) -> Self:
-        if self.format == "zarr3" and self.sharded and any(
-            shard % chunk for shard, chunk in zip(self.shard_shape, self.chunk_shape, strict=True)
+        if (
+            self.format == "zarr3"
+            and self.sharded
+            and any(
+                shard % chunk
+                for shard, chunk in zip(self.shard_shape, self.chunk_shape, strict=True)
+            )
         ):
             raise ValueError("each shard dimension must be a multiple of the chunk dimension")
         return self

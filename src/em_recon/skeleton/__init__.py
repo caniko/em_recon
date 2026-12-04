@@ -10,6 +10,10 @@ from em_recon.skeleton.kimimaro_skel import (
 )
 
 __all__ = [
-    "SkeletonMorphometrics", "SkeletonResult", "TeasarParams",
-    "export_precomputed_skeleton_bytes", "export_swc", "skeletonize_labels",
+    "SkeletonMorphometrics",
+    "SkeletonResult",
+    "TeasarParams",
+    "export_precomputed_skeleton_bytes",
+    "export_swc",
+    "skeletonize_labels",
 ]

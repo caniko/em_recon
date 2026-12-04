@@ -38,7 +38,9 @@ class TriangleMesh:
         """Oriented volume of a closed mesh."""
         if not len(self.faces):
             return 0.0
-        a, b, c = (self.vertices_nm[self.faces] - self.vertices_nm[self.faces[0, 0]]).transpose(1, 0, 2)
+        a, b, c = (self.vertices_nm[self.faces] - self.vertices_nm[self.faces[0, 0]]).transpose(
+            1, 0, 2
+        )
         return float(np.einsum("ij,ij->", a, np.cross(b, c)) / 6)
 
     def num_connected_components(self) -> int:
@@ -46,8 +48,9 @@ class TriangleMesh:
             return 0
         edges = self.faces[:, [0, 1, 2, 0]].reshape(-1, 4)
         a, b = edges[:, :-1].ravel(), edges[:, 1:].ravel()
-        graph = coo_matrix((np.ones(len(a), dtype=bool), (a, b)),
-                           shape=(len(self.vertices_nm),) * 2).tocsr()
+        graph = coo_matrix(
+            (np.ones(len(a), dtype=bool), (a, b)), shape=(len(self.vertices_nm),) * 2
+        ).tocsr()
         return int(connected_components(graph, directed=False, return_labels=False))
 
     def validate_manifold(self) -> bool:
@@ -55,7 +58,9 @@ class TriangleMesh:
         if not len(self.faces) or self.faces.max() >= len(self.vertices_nm):
             return False
         a, b, c = self.vertices_nm[self.faces].transpose(1, 0, 2)
-        if np.any(~np.isfinite(self.vertices_nm)) or np.any(~np.any(np.cross(b - a, c - a), axis=1)):
+        if np.any(~np.isfinite(self.vertices_nm)) or np.any(
+            ~np.any(np.cross(b - a, c - a), axis=1)
+        ):
             return False
         successor: list[dict[int, int]] = [{} for _ in self.vertices_nm]
         for i, j, k in self.faces.tolist():
@@ -91,7 +96,10 @@ class ContactInterfaceMesh:
 
 
 def _compact(
-    label: int, vertices: Vertices, faces: Faces, boundary: BoundaryLabels | None = None,
+    label: int,
+    vertices: Vertices,
+    faces: Faces,
+    boundary: BoundaryLabels | None = None,
 ) -> TriangleMesh:
     keep, inverse = np.unique(faces.ravel(), return_inverse=True)
     return TriangleMesh(label, vertices[keep], inverse.reshape(-1, 3).astype(np.uint32), boundary)
@@ -99,11 +107,15 @@ def _compact(
 
 def export_ply(mesh: TriangleMesh | ContactInterfaceMesh, path: str | Path) -> None:
     with Path(path).open("wb") as target:
-        target.write((f"ply\nformat binary_little_endian 1.0\n"
-                      f"element vertex {len(mesh.vertices_nm)}\n"
-                      "property double x\nproperty double y\nproperty double z\n"
-                      f"element face {len(mesh.faces)}\nproperty list uchar uint vertex_indices\n"
-                      "end_header\n").encode("ascii"))
+        target.write(
+            (
+                f"ply\nformat binary_little_endian 1.0\n"
+                f"element vertex {len(mesh.vertices_nm)}\n"
+                "property double x\nproperty double y\nproperty double z\n"
+                f"element face {len(mesh.faces)}\nproperty list uchar uint vertex_indices\n"
+                "end_header\n"
+            ).encode("ascii")
+        )
         target.write(mesh.vertices_nm.astype("<f8", copy=False).tobytes())
         records = np.empty(len(mesh.faces), dtype=[("count", "u1"), ("indices", "<u4", (3,))])
         records["count"] = 3
@@ -119,19 +131,39 @@ def export_glb(mesh: TriangleMesh | ContactInterfaceMesh, path: str | Path) -> N
     indices = mesh.faces.astype("<u4", copy=False)
     binary_size = positions.nbytes + indices.nbytes
     metadata = {
-        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
-        "nodes": [{"mesh": 0}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
         "buffers": [{"byteLength": binary_size}],
-        "bufferViews": [{"buffer": 0, "byteLength": positions.nbytes, "target": 34962},
-                        {"buffer": 0, "byteOffset": positions.nbytes, "byteLength": indices.nbytes, "target": 34963}],
-        "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(positions), "type": "VEC3",
-                       "min": positions.min(axis=0).tolist(), "max": positions.max(axis=0).tolist()},
-                      {"bufferView": 1, "componentType": 5125, "count": indices.size, "type": "SCALAR"}],
+        "bufferViews": [
+            {"buffer": 0, "byteLength": positions.nbytes, "target": 34962},
+            {
+                "buffer": 0,
+                "byteOffset": positions.nbytes,
+                "byteLength": indices.nbytes,
+                "target": 34963,
+            },
+        ],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": len(positions),
+                "type": "VEC3",
+                "min": positions.min(axis=0).tolist(),
+                "max": positions.max(axis=0).tolist(),
+            },
+            {"bufferView": 1, "componentType": 5125, "count": indices.size, "type": "SCALAR"},
+        ],
     }
     doc = json.dumps(metadata, separators=(",", ":")).encode()
     doc += b" " * (-len(doc) % 4)
     with Path(path).open("wb") as target:
-        target.write(struct.pack("<4sIII4s", b"glTF", 2, 28 + len(doc) + binary_size, len(doc), b"JSON"))
+        target.write(
+            struct.pack("<4sIII4s", b"glTF", 2, 28 + len(doc) + binary_size, len(doc), b"JSON")
+        )
         target.write(doc)
         target.write(struct.pack("<I4s", binary_size, b"BIN\0"))
         target.write(positions.tobytes())
@@ -160,8 +192,11 @@ def _clip_polygon(polygon: list[Vertices], axis: int, bound: float, lower: bool)
 
 
 def clip_mesh_to_core_box(
-    mesh: TriangleMesh, core_min_nm: Length3, core_max_nm: Length3,
-    *, exclude_upper: tuple[bool, bool, bool] = (False, False, False),
+    mesh: TriangleMesh,
+    core_min_nm: Length3,
+    core_max_nm: Length3,
+    *,
+    exclude_upper: tuple[bool, bool, bool] = (False, False, False),
 ) -> TriangleMesh:
     """Cut triangles to a closed XYZ box, without capping the cut."""
     points = mesh.vertices_nm[mesh.faces]
@@ -201,11 +236,17 @@ def clip_mesh_to_core_box(
             if tagged is not None:
                 pairs.append(tagged[idx].tolist())
     boundary = None if tagged is None else np.asarray(pairs, dtype=np.uint64).reshape(-1, 2)
-    return _compact(mesh.label_id, np.asarray(vertices, dtype=np.float64).reshape(-1, 3),
-                    np.asarray(faces, dtype=np.uint32).reshape(-1, 3), boundary)
+    return _compact(
+        mesh.label_id,
+        np.asarray(vertices, dtype=np.float64).reshape(-1, 3),
+        np.asarray(faces, dtype=np.uint32).reshape(-1, 3),
+        boundary,
+    )
 
 
-def weld_chunk_meshes(meshes: Iterable[TriangleMesh], weld_tolerance_nm: float = 1e-5) -> TriangleMesh:
+def weld_chunk_meshes(
+    meshes: Iterable[TriangleMesh], weld_tolerance_nm: float = 1e-5
+) -> TriangleMesh:
     """Identify vertices by a fixed XYZ lattice, retaining a canonical original position."""
     parts = list(meshes)
     if not parts or not np.isfinite(weld_tolerance_nm) or weld_tolerance_nm <= 0:
@@ -216,14 +257,21 @@ def weld_chunk_meshes(meshes: Iterable[TriangleMesh], weld_tolerance_nm: float =
         raise ValueError("all mesh parts must agree on label and boundary metadata")
     vertices = np.concatenate([p.vertices_nm for p in parts])
     order = np.lexsort(vertices.T[::-1])
-    _, first, inverse = np.unique(np.rint(vertices[order] / weld_tolerance_nm), axis=0,
-                                  return_inverse=True, return_index=True)
+    _, first, inverse = np.unique(
+        np.rint(vertices[order] / weld_tolerance_nm), axis=0, return_inverse=True, return_index=True
+    )
     remap = np.empty(len(order), dtype=np.uint32)
     remap[order] = inverse.reshape(-1)
     offsets = np.cumsum([0, *(len(p.vertices_nm) for p in parts)])
-    faces = np.concatenate([remap[p.faces + start] for p, start in zip(parts, offsets[:-1], strict=True)])
+    faces = np.concatenate(
+        [remap[p.faces + start] for p, start in zip(parts, offsets[:-1], strict=True)]
+    )
     keys = np.sort(faces, axis=1)
     _, unique = np.unique(keys, axis=0, return_index=True)
     keep = unique[np.all(np.diff(keys[unique], axis=1) != 0, axis=1)]
-    boundary = np.concatenate([p.boundary_labels for p in parts if p.boundary_labels is not None])[keep] if tagged else None
+    boundary = (
+        np.concatenate([p.boundary_labels for p in parts if p.boundary_labels is not None])[keep]
+        if tagged
+        else None
+    )
     return _compact(label, vertices[order[first]], faces[keep], boundary)
