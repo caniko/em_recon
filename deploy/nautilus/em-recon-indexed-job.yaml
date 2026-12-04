@@ -18,7 +18,7 @@ spec:
       #   nvidia.com/gpu.product: NVIDIA-RTX-A6000
       containers:
         - name: reconstruct
-          # Build with em-recon, CUDA PyTorch, CuPy, cuCIM and s5cmd; pin by digest.
+          # Build GPU image from deploy/Dockerfile.cuda (or CPU smoke image via `nix build .#oci-em-recon`); pin by digest.
           image: registry.example.org/em-recon:replace-with-pinned-image
           terminationMessagePolicy: FallbackToLogsOnError
           command: [/bin/sh, -ec]
@@ -35,14 +35,14 @@ spec:
                 --orchestrator k8s_indexed --layer-uri "$SYNDB_LAYER_URI"
           envFrom:
             - secretRef:
-                name: em-recon-s3-credentials  # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+                name: em-recon-s3-credentials # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
           env:
             - name: JOB_COMPLETION_INDEX
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.annotations['batch.kubernetes.io/job-completion-index']
             - name: JOB_COMPLETION_COUNT
-              value: '8'  # Keep equal to spec.completions.
+              value: "8" # Keep equal to spec.completions.
             - name: S3_ENDPOINT_URL
               value: https://s3.example.org
             - name: INPUT_VOLUME_URI
@@ -56,7 +56,7 @@ spec:
             # For BossDB inputs, supply the pinned export prefix above; the Job
             # does not fetch live slices or require a BossDB write credential.
             - name: BOSSDB_SOURCE_URI
-              value: ''
+              value: ""
             - name: RUN_ID
               value: replace-with-unique-run-id
             - name: DATASET_ID
@@ -69,27 +69,27 @@ spec:
               value: s3://syndb-etl/pinned-release/segmentation
           resources:
             requests:
-              cpu: '5'
+              cpu: "5"
               memory: 30Gi
               ephemeral-storage: 30Gi
-              nvidia.com/gpu: '1'
+              nvidia.com/gpu: "1"
             limits:
-              cpu: '6'
-              memory: 36Gi  # 28 GiB process + up to 8 GiB dshm.
+              cpu: "6"
+              memory: 36Gi # 28 GiB process + up to 8 GiB dshm.
               ephemeral-storage: 36Gi
-              nvidia.com/gpu: '1'
+              nvidia.com/gpu: "1"
           volumeMounts:
-            - {name: config, mountPath: /config, readOnly: true}
-            - {name: scratch, mountPath: /scratch}
-            - {name: checkpoints, mountPath: /shared}
-            - {name: dshm, mountPath: /dev/shm}
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: scratch, mountPath: /scratch }
+            - { name: checkpoints, mountPath: /shared }
+            - { name: dshm, mountPath: /dev/shm }
       volumes:
         - name: config
           configMap:
-            name: em-recon-config  # Include pipeline.yaml.
+            name: em-recon-config # Include pipeline.yaml.
         - name: checkpoints
           persistentVolumeClaim:
-            claimName: em-recon-shared-rwx  # Durable shared filesystem with POSIX locks.
+            claimName: em-recon-shared-rwx # Durable shared filesystem with POSIX locks.
         - name: dshm
           emptyDir:
             medium: Memory
