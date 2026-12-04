@@ -45,3 +45,34 @@ Shard labels are shard-local and shard manifests are not release inputs. After a
 Publish the immutable `segmentation/` tree at the declared `--layer-uri` before handing `--emit-syndb-manifest` to `syndb etl platforms plan-upload --from-em-recon`. The manifest records the directory fingerprint, ZYX coordinate frame and source revision. `io.release_platform` selects the SynDB target (default `boss_db`); `io.input_platform` records input provenance independently. `syndb etl organelle-stream` consumes single-channel unsigned instance-label volumes. Continuous float32 SDF or logit fields feed `em-recon mesh-roi` and cannot use `--emit-syndb-manifest`. ROI PLY/GLB are mesh artifacts, not instance tables. `em-recon qc --syndb-hitl-qc-out` writes an informational attachment for `syndb etl platforms hitl-packet --qc-summary`. It sets `authorizes_release` to `false`; it does not replace human signoff.
 
 Use a SynDB build that includes `etl platforms`; older builds do not recognize that subcommand.
+
+## Nix, containers and CI
+
+This repository uses [Harbor Python (`harbor.lib.python`)](https://github.com/caniko/harbor) and [Simit](https://github.com/caniko/simit) for reproducible development shells, checks, OCI images and GitHub Actions workflows:
+
+```sh
+# CPU dev shell (Python 3.12, uv, s5cmd, treefmt, pre-commit hooks)
+nix develop
+
+# NVIDIA CUDA toolkit dev shell (x86_64-linux)
+nix develop .#nvidia
+
+# Run all flake checks (flake-eval, formatting, lint, offline-tests, typecheck, oci-em-recon-check)
+nix flake check
+
+# Build the reproducible CPU OCI image (includes em-recon and s5cmd)
+nix build .#oci-em-recon
+```
+
+For NVIDIA GPU pods on Nautilus, build the CUDA 12.4 container from [deploy/Dockerfile.cuda](deploy/Dockerfile.cuda):
+
+```sh
+docker build -f deploy/Dockerfile.cuda -t ghcr.io/caniko/em-recon:cuda .
+```
+
+Verify generated Simit wiring and CI workflows after editing `simit.toml` or `flake.nix`:
+
+```sh
+simit init flake --check --diff
+simit init ci --platform github --ci-provider actions --runtime nix --check --diff
+```
