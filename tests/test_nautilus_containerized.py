@@ -57,7 +57,7 @@ def test_stage_tiff_and_zarr_round_trip(tmp_path: Path) -> None:
     source.mkdir()
     voxels = np.arange(60, dtype=np.uint16).reshape(3, 4, 5)
     imwrite(source / "slice10.tiff", voxels[1:], photometric="minisblack", metadata={"axes": "ZYX"})
-    imwrite(source / "slice2.tif", voxels[0], photometric="minisblack")
+    imwrite(source / "slice2.tif", voxels[0], photometric="minisblack", compression="lzw")
     output = tmp_path / "staged"
     receipt = stage_tiff_stack_to_zarr(source, output, _SPACING)
     fingerprint = fingerprint_tree(output)

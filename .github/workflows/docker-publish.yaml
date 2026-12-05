@@ -4,8 +4,12 @@ name: Publish Docker Hub images
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional v-prefixed release tag (e.g. v0.2.0) to also publish from main
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -16,6 +20,8 @@ concurrency:
 
 jobs:
   credentials:
+    if: github.ref == 'refs/heads/main'
+    environment: dockerhub-release
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -29,13 +35,14 @@ jobs:
           if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_PAT" ]]; then
             echo 'enabled=true' >> "$GITHUB_OUTPUT"
           else
-            echo '::notice::Docker Hub publishing skipped: repository credentials are not configured'
+            echo '::notice::Docker Hub publishing skipped: dockerhub-release environment credentials are not configured'
             echo 'enabled=false' >> "$GITHUB_OUTPUT"
           fi
 
   publish:
     needs: credentials
-    if: needs.credentials.outputs.enabled == 'true'
+    if: github.ref == 'refs/heads/main' && needs.credentials.outputs.enabled == 'true'
+    environment: dockerhub-release
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -72,14 +79,19 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_PAT: ${{ secrets.DOCKERHUB_PAT }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           printf '%s' "$DOCKERHUB_PAT" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
           trap 'docker logout docker.io' EXIT
           image="$IMAGE:$VARIANT-$GITHUB_SHA"
           docker push "$image"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            release="$IMAGE:$VARIANT-$GITHUB_REF_NAME"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            if [[ ! "$RELEASE_TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+              echo "Invalid release_tag: $RELEASE_TAG" >&2
+              exit 1
+            fi
+            release="$IMAGE:$VARIANT-$RELEASE_TAG"
             docker tag "$image" "$release"
             docker push "$release"
           fi

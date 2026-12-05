@@ -15,6 +15,7 @@ dependencies = [
   "typer>=0.12",
   "blake3>=0.4",
   "tifffile>=2024.8.30",
+  "imagecodecs>=2024.9.22",
 ]
 
 [project.optional-dependencies]
