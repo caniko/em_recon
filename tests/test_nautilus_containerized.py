@@ -260,10 +260,15 @@ def test_nautilus_manifests() -> None:
             assert "--chunks-only" in script and '"/shared/$RUN_ID/input"' in script
             assert ' --input-fingerprint "$INPUT_TREE_BLAKE3"' in script
             assert env["JOB_COMPLETION_COUNT"]["value"] == str(doc["spec"]["completions"])
-            affinity = pod["affinity"]["nodeAffinity"][
-                "requiredDuringSchedulingIgnoredDuringExecution"
-            ]
-            assert affinity["nodeSelectorTerms"][0]["matchExpressions"][0] == {
+            node_affinity = pod["affinity"]["nodeAffinity"]
+            required = node_affinity["requiredDuringSchedulingIgnoredDuringExecution"]
+            assert required["nodeSelectorTerms"][0]["matchExpressions"][0] == {
+                "key": "nvidia.com/gpu.memory",
+                "operator": "Gt",
+                "values": ["15000"],
+            }
+            preferred = node_affinity["preferredDuringSchedulingIgnoredDuringExecution"]
+            assert preferred[0]["preference"]["matchExpressions"][0] == {
                 "key": "nvidia.com/gpu.product",
                 "operator": "In",
                 "values": [
@@ -271,6 +276,9 @@ def test_nautilus_manifests() -> None:
                     "NVIDIA-A100-80GB-PCIe",
                     "NVIDIA-L40S",
                     "NVIDIA-RTX-A6000",
+                    "NVIDIA-A40",
+                    "NVIDIA-GeForce-RTX-4090",
+                    "NVIDIA-GeForce-RTX-3090",
                 ],
             }
             assert container["resources"] == {

@@ -22,6 +22,13 @@ spec:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
               - matchExpressions:
+                  - key: nvidia.com/gpu.memory
+                    operator: Gt
+                    values: ["15000"]
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
                   - key: nvidia.com/gpu.product
                     operator: In
                     values:
@@ -30,6 +37,9 @@ spec:
                         NVIDIA-A100-80GB-PCIe,
                         NVIDIA-L40S,
                         NVIDIA-RTX-A6000,
+                        NVIDIA-A40,
+                        NVIDIA-GeForce-RTX-4090,
+                        NVIDIA-GeForce-RTX-3090,
                       ]
       containers:
         - name: reconstruct
