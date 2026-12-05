@@ -57,7 +57,7 @@ spec:
               valueFrom:
                 secretKeyRef: { name: syndb-api-secrets, key: s3_secret_key }
           resources:
-            requests: { cpu: "5", memory: 30Gi, ephemeral-storage: 4Gi }
+            requests: { cpu: "5", memory: 34Gi, ephemeral-storage: 7Gi }
             limits: { cpu: "6", memory: 40Gi, ephemeral-storage: 8Gi }
           volumeMounts:
             - { name: config, mountPath: /config, readOnly: true }

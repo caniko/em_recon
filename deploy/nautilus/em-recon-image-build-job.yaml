@@ -32,7 +32,7 @@ spec:
             - --destination=docker.io/caniko/em-recon:cuda-$(SHORT_SHA)
             - --digest-file=/dev/termination-log
           resources:
-            requests: { cpu: "4", memory: 12Gi, ephemeral-storage: 24Gi }
+            requests: { cpu: "5", memory: 14Gi, ephemeral-storage: 34Gi }
             limits: { cpu: "6", memory: 16Gi, ephemeral-storage: 40Gi }
           volumeMounts:
             - name: registry

@@ -45,7 +45,7 @@ spec:
               valueFrom:
                 secretKeyRef: { name: syndb-api-secrets, key: s3_secret_key }
           resources:
-            requests: { cpu: "3", memory: 8Gi, ephemeral-storage: 2Gi }
+            requests: { cpu: 3500m, memory: 14Gi, ephemeral-storage: 3500Mi }
             limits: { cpu: "4", memory: 16Gi, ephemeral-storage: 4Gi }
           volumeMounts:
             - { name: shared, mountPath: /shared }
