@@ -14,6 +14,8 @@ from blake3 import blake3
 
 from em_recon.config import Index3, Length3, PipelineConfig
 from em_recon.io.manifest import Visibility
+from em_recon.io.publishing import publish_release
+from em_recon.io.staging import SourceKind, fingerprint_tree, stage_input
 from em_recon.io.store import VolumeStore
 from em_recon.meshing.gpu_sparse_roi import ROIBackend, mesh_sparse_roi, require_roi_coverage
 from em_recon.meshing.mesh_types import TriangleMesh, export_glb, export_ply
@@ -49,6 +51,53 @@ def main() -> None:
 def validate_config(path: Path) -> None:
     """Validate a pipeline YAML file and print the resolved configuration."""
     typer.echo(PipelineConfig.from_yaml(path).model_dump_json(indent=2))
+
+
+@app.command("fingerprint-tree")
+def fingerprint_tree_command(path: Annotated[Path, typer.Option()]) -> None:
+    """Print the canonical BLAKE3 fingerprint of a tree."""
+    typer.echo(fingerprint_tree(path))
+
+
+@app.command("stage-input")
+def stage_input_command(
+    source_kind: Annotated[SourceKind, typer.Option()],
+    source: Annotated[str, typer.Option()],
+    output_dir: Annotated[Path, typer.Option()],
+    voxel_size_nm: Annotated[str, typer.Option(help="Positive Z,Y,X spacing in nm.")],
+    dataset_id: Annotated[str | None, typer.Option()] = None,
+    run_id: Annotated[str | None, typer.Option()] = None,
+    revision: Annotated[str | None, typer.Option()] = None,
+) -> None:
+    """Stage an immutable sharded OME-Zarr v0.5 input and publish its readiness marker."""
+    try:
+        z, y, x = map(float, voxel_size_nm.split(","))
+    except ValueError as exc:
+        raise typer.BadParameter("expected positive Z,Y,X values in nm") from exc
+    if not all(isfinite(n) and n > 0 for n in (z, y, x)):
+        raise typer.BadParameter("expected positive Z,Y,X values in nm")
+    receipt = stage_input(
+        source_kind,
+        source,
+        output_dir,
+        (z, y, x),
+        dataset_id=dataset_id,
+        run_id=run_id,
+        revision=revision,
+    )
+    typer.echo(dumps(receipt, sort_keys=True))
+
+
+@app.command("publish-release")
+def publish_release_command(
+    path: Annotated[Path, typer.Option()],
+    destination: Annotated[str, typer.Option()],
+    endpoint_url: Annotated[str, typer.Option()],
+    run_id: Annotated[str, typer.Option()],
+    release_fingerprint: Annotated[str, typer.Option()],
+) -> None:
+    """Upload a finalized release and verify it before marking it ready."""
+    publish_release(path, destination, endpoint_url, run_id, release_fingerprint)
 
 
 def _file_revision(path: Path) -> str:
@@ -99,12 +148,13 @@ def run(
     visibility: Annotated[Visibility, typer.Option()] = "private",
     shard_index: Annotated[int | None, typer.Option()] = None,
     shard_count: Annotated[int | None, typer.Option()] = None,
-    finalize: Annotated[
+    finalize_only: Annotated[
         bool, typer.Option(help="Stitch all checkpointed chunks without inference.")
     ] = False,
     chunks_only: Annotated[
         bool, typer.Option(help="Persist chunk checkpoints without publishing a volume.")
     ] = False,
+    input_fingerprint: Annotated[str | None, typer.Option()] = None,
     geometry: Annotated[bool, typer.Option("--geometry/--no-geometry")] = True,
     layer_uri: Annotated[str | None, typer.Option()] = None,
     emit_syndb_manifest: Annotated[Path | None, typer.Option()] = None,
@@ -116,7 +166,7 @@ def run(
             update={"hardware": settings.hardware.model_copy(update={"orchestrator": orchestrator})}
         )
     if emit_syndb_manifest is not None and (
-        chunks_only or (settings.hardware.orchestrator == "k8s_indexed" and not finalize)
+        chunks_only or (settings.hardware.orchestrator == "k8s_indexed" and not finalize_only)
     ):
         raise typer.BadParameter("emit a SynDB manifest only for a finalized release")
     if emit_syndb_manifest is not None and settings.segmentation.mode == "organelle_continuous":
@@ -124,13 +174,13 @@ def run(
             "--emit-syndb-manifest requires single-channel unsigned instance labels; "
             "use em-recon mesh-roi for continuous float32 SDF or logits"
         )
-    if chunks_only and finalize:
-        raise typer.BadParameter("--finalize and --chunks-only are mutually exclusive")
+    if chunks_only and finalize_only:
+        raise typer.BadParameter("--finalize-only and --chunks-only are mutually exclusive")
     architecture = ResidualUNet3D(
         mode=settings.segmentation.mode, organelle_channels=settings.segmentation.organelle_channels
     )
     factory, fingerprint = _predictor(
-        model, reference_predictor, model_revision, architecture, finalize=finalize
+        model, reference_predictor, model_revision, architecture, finalize=finalize_only
     )
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     runner = HybridPipelineRunner(
@@ -143,9 +193,10 @@ def run(
         PipelineRelease(dataset_id, revision, license, visibility, layer_uri=layer_uri),
         shard_index=shard_index,
         shard_count=shard_count,
-        finalize=finalize,
+        finalize=finalize_only,
         export_geometry=geometry,
         chunks_only=chunks_only,
+        input_fingerprint=input_fingerprint,
     )
     if emit_syndb_manifest is not None and result.manifest is not None:
         write_json(emit_syndb_manifest, result.manifest.model_dump(mode="json"))

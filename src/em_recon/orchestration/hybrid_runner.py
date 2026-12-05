@@ -26,8 +26,9 @@ from numpy.typing import NDArray
 
 from em_recon.config import HardwareConfig, Index3, IOConfig, PipelineConfig
 from em_recon.io.gpu_direct import KvikIOStore
-from em_recon.io.manifest import ReleaseManifest, Visibility, _directory_fingerprint
+from em_recon.io.manifest import TREE_ALGORITHM, ReleaseManifest, Visibility, _directory_fingerprint
 from em_recon.io.prefetch import PinnedPrefetcher
+from em_recon.io.staging import INPUT_RECEIPT, fingerprint_tree
 from em_recon.io.store import Chunk, TileBatch, VolumeStore, array_module
 from em_recon.meshing.cpu_surfacenets import SurfaceNetsOptions, mesh_volume_store
 from em_recon.meshing.cpu_zmesh_lod import mesh_lod_pyramid
@@ -142,11 +143,18 @@ class ChunkCheckpointStore:
             flock(lock, LOCK_EX)
             normalized = loads(dumps(identity))
             if path.exists():
-                if loads(path.read_text()) != normalized:
+                previous = loads(path.read_text())
+                if previous.get("input_tree_blake3") != normalized["input_tree_blake3"]:
+                    raise ValueError(
+                        "checkpoint directory belongs to a different input_tree_blake3"
+                    )
+                if previous != normalized:
                     raise ValueError(
                         "checkpoint directory belongs to a different input, model, configuration, or release"
                     )
             else:
+                if (self.path / "chunks").exists():
+                    raise ValueError("checkpoint chunks exist without a bound pipeline identity")
                 write_json(path, normalized)
             if shard_count is not None:
                 layout = self.path / "shard-layout.json"
@@ -303,6 +311,15 @@ def _intensity_scale(dtype: np.dtype[np.generic]) -> float:
     return 1 / 255
 
 
+def _require_cuda() -> None:
+    try:
+        torch = import_module("torch")
+    except (ImportError, OSError) as exc:
+        raise RuntimeError("hardware.device=cuda requires a CUDA-enabled PyTorch install") from exc
+    if not torch.cuda.is_available():
+        raise RuntimeError("hardware.device=cuda but torch.cuda.is_available() is False")
+
+
 class GPUStageActor:
     def __init__(
         self,
@@ -313,6 +330,8 @@ class GPUStageActor:
     ) -> None:
         self.halo = _inference_halo(config)
         self._source: KvikIOStore | None = None
+        if hardware.device == "cuda":
+            _require_cuda()
         if hardware.device != "cpu":
             allocation = init_unified_gpu_allocator(hardware)
             _LOG.info(dumps({"stage": "allocator", **asdict(allocation)}))
@@ -767,8 +786,29 @@ class HybridPipelineRunner:
         finalize: bool = False,
         export_geometry: bool = True,
         chunks_only: bool = False,
+        input_fingerprint: str | None = None,
     ) -> PipelineRunResult:
         cfg = self.config
+        if chunks_only and finalize:
+            raise ValueError("finalize and chunks_only are mutually exclusive")
+        backend = cfg.hardware.orchestrator
+        if not finalize and backend != "ray" and cfg.hardware.device == "cuda":
+            _require_cuda()
+        input_root = source.path if isinstance(source, VolumeStore) else Path(source)
+        input_tree_blake3 = fingerprint_tree(input_root)
+        if input_fingerprint is not None and input_fingerprint != input_tree_blake3:
+            raise ValueError("--input-fingerprint does not match input_tree_blake3")
+        staged_receipt = input_root / INPUT_RECEIPT
+        if staged_receipt.is_file():
+            staged = loads(staged_receipt.read_text())
+            if (
+                staged.get("algorithm") != TREE_ALGORITHM
+                or staged.get("schema_version") != 1
+                or staged.get("tree_blake3") != input_tree_blake3
+                or staged.get("input_tree_blake3") != input_tree_blake3
+                or loads((input_root / ".ready").read_text()) != {"tree_blake3": input_tree_blake3}
+            ):
+                raise ValueError("staged input receipt or readiness marker does not match the tree")
         if not isinstance(source, VolumeStore):
             source = VolumeStore.open(source)
         if (source.resolution_nm, source.voxel_offset) != (
@@ -778,7 +818,6 @@ class HybridPipelineRunner:
             raise ValueError("input store and pipeline anisotropy frames differ")
         if self.model_revision is None:
             raise ValueError("provide a stable model_revision for checkpoint provenance")
-        backend = cfg.hardware.orchestrator
         if backend == "k8s_indexed" and not finalize:
             index = environ.get("JOB_COMPLETION_INDEX")
             count = environ.get("JOB_COMPLETION_COUNT")
@@ -803,8 +842,9 @@ class HybridPipelineRunner:
             dest /= f"shard-{shard_index:06d}-of-{shard_count:06d}"
         checkpoints.bind(
             {
-                "checkpoint_schema": 4,
+                "checkpoint_schema": 5,
                 "source": str(source.path),
+                "input_tree_blake3": input_tree_blake3,
                 "shape": source.array_shape,
                 "dtype": source.dtype.name,
                 "config": cfg.model_dump(mode="json", exclude={"hardware"}),
@@ -870,6 +910,7 @@ class HybridPipelineRunner:
                         export_geometry and shard_index is None and not continuous,
                         profiler,
                         output_kind=output_kind,
+                        input_tree_blake3=input_tree_blake3,
                         shard_index=shard_index,
                         shard_count=checkpoints.shard_count(),
                         continuous=continuous,
@@ -945,6 +986,7 @@ class HybridPipelineRunner:
         geometry: bool,
         profiler: StageProfiler,
         *,
+        input_tree_blake3: str,
         output_kind: OutputKind,
         shard_index: int | None,
         shard_count: int | None,
@@ -954,6 +996,7 @@ class HybridPipelineRunner:
         expected = {
             "checkpoint": str(cpu.checkpoint.path),
             "pipeline_identity": identity,
+            "input_tree_blake3": input_tree_blake3,
             "release": asdict(release),
             "geometry": geometry,
             "output_kind": output_kind,
@@ -1016,6 +1059,24 @@ class HybridPipelineRunner:
             uri = release.layer_uri if output_kind == "global" else None
             manifest = internal.model_copy(update={"layer_uri": uri or (output / product).as_uri()})
             write_json(working / "release-manifest.json", manifest.model_dump(mode="json"))
+            skipped = sum(cpu.checkpoint.status(origin) == "skipped" for origin, _ in chunks)
+            qc: dict[str, Any] = {
+                "chunks_expected": len(chunks),
+                "chunks_completed": len(chunks) - skipped,
+                "chunks_skipped": skipped,
+            }
+            defects = cpu.checkpoint.path / "slice-defects.json"
+            if defects.is_file():
+                flags = loads(defects.read_text())["flags"]
+                fraction = sum(flags) / len(flags)
+                qc.update(
+                    input_defect_slice_fraction=fraction,
+                    input_defect_slice_fraction_limit=self.config.qc.max_defect_fraction,
+                    input_defect_slice_fraction_within_limit=(
+                        fraction <= self.config.qc.max_defect_fraction
+                    ),
+                )
+            write_json(working / "qc.json", qc)
             write_json(working / "run.json", expected)
             replace(working, output)
             return manifest

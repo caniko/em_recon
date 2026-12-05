@@ -1,0 +1,71 @@
+# Submit after all indexes succeed. Keep the image digest and run metadata unchanged.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: em-recon-finalize
+  namespace: syndb
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      imagePullSecrets: [{ name: dockerhub-credentials }]
+      containers:
+        - name: finalize
+          image: docker.io/caniko/em-recon@sha256:REPLACE_WITH_IMAGE_DIGEST
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              input="/shared/$RUN_ID/input"
+              release="/shared/$RUN_ID/release"
+              destination="s3://syndb-etl/em-recon-releases/$DATASET_ID/$RUN_ID/"
+              test -f "$input/.ready"
+              em-recon run --config "/config/$CONFIG_PRESET" --input-store "$input" \
+                --output-store "$release" --checkpoint-dir "/shared/$RUN_ID/checkpoints" \
+                --dataset-id "$DATASET_ID" --revision "$REVISION" --license "$DATA_LICENSE" \
+                --orchestrator k8s_indexed --layer-uri "${destination}segmentation" \
+                --finalize-only --model-revision "$MODEL_BLAKE3" \
+                --input-fingerprint "$INPUT_TREE_BLAKE3" --no-geometry
+              RELEASE_BLAKE3=$(em-recon fingerprint-tree --path "$release")
+              em-recon publish-release --path "$release" --destination "$destination" \
+                --endpoint-url "$S3_ENDPOINT_URL" --run-id "$RUN_ID" \
+                --release-fingerprint "$RELEASE_BLAKE3"
+              printf '%s' "$RELEASE_BLAKE3" > /dev/termination-log
+          env:
+            - { name: RUN_ID, value: REPLACE_WITH_UNIQUE_RUN_ID }
+            - { name: DATASET_ID, value: REPLACE_WITH_DATASET_ID }
+            - { name: REVISION, value: REPLACE_WITH_SOURCE_REVISION }
+            - { name: DATA_LICENSE, value: REPLACE_WITH_DATASET_LICENSE }
+            - { name: CONFIG_PRESET, value: fibsem_isotropic.yaml }
+            - { name: MODEL_BLAKE3, value: REPLACE_WITH_MODEL_BLAKE3 }
+            - {
+                name: INPUT_TREE_BLAKE3,
+                value: REPLACE_WITH_STAGED_TREE_BLAKE3,
+              }
+            - {
+                name: S3_ENDPOINT_URL,
+                value: "http://rook-ceph-rgw-nautiluss3.rook",
+              }
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: syndb-api-secrets, key: s3_access_key_id }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: syndb-api-secrets, key: s3_secret_key }
+          resources:
+            requests: { cpu: "5", memory: 30Gi, ephemeral-storage: 4Gi }
+            limits: { cpu: "6", memory: 40Gi, ephemeral-storage: 8Gi }
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: shared, mountPath: /shared }
+      volumes:
+        - name: config
+          configMap:
+            name: em-recon-config
+        - name: shared
+          persistentVolumeClaim:
+            claimName: em-recon-shared-rwx

@@ -36,9 +36,12 @@ The benchmark uses a fixed CPU phantom by default. Supply `--input-store` and `-
 
 ## Indexed jobs on Nautilus
 
-Edit [the Indexed Job template](deploy/nautilus/em-recon-indexed-job.yaml) with the pinned image and S3 input/model locations, credentials, config, and RWX claim. Treat the input prefix as immutable; for BossDB, stage a pinned exported volume in S3 first. Each pod stages its input locally and writes distinct shard outputs and restart checkpoints on the shared claim. No resident Ray cluster is required. `/dev/shm` uses pod RAM; the template budgets 8 GiB for it within 36 GiB. If the staged input exceeds disk scratch, use the per-pod `linstor-csus` RWO option, not a single RWO claim shared by every pod.
+1. Publish the CUDA image with [the Docker Hub workflow](.github/workflows/docker-publish.yaml) or submit [the Kaniko Job](deploy/nautilus/em-recon-image-build-job.yaml) with the full source commit and its short SHA. Use the resulting `sha256:…` to pin **all three** pipeline Jobs.
+2. Apply [the RWX claim](deploy/nautilus/em-recon-pvc.yaml) and [config presets](deploy/nautilus/em-recon-configmap.yaml). Give each run a unique `RUN_ID`. Submit [stage-input](deploy/nautilus/em-recon-stage-input-job.yaml) with the dataset, revision and Z,Y,X spacing. Supply a directory of TIFFs, a public EMPIAR TIFF or stack-directory URL, or an OME-Zarr store. The stage writes `/shared/$RUN_ID/input` and reports its BLAKE3 fingerprint in the container termination message.
+3. Pass that fingerprint to [the GPU Indexed Job](deploy/nautilus/em-recon-indexed-job.yaml) and to [the CPU finalizer](deploy/nautilus/em-recon-finalize-job.yaml). Keep the run metadata, config preset and model revision identical. GPU pods read the staged input on RWX and write per-chunk checkpoints; they download only the model into pod scratch. The 36 GiB memory limit includes the 8 GiB `/dev/shm` tmpfs.
+4. Submit the finalizer after all indexes succeed. `--finalize-only` needs the model's revision but not the weights. The finalizer merges into `/shared/$RUN_ID/release`, reuses that output on upload retries, and checks every remote object's name, size and BLAKE3 before writing `.ready` to `s3://syndb-etl/em-recon-releases/$DATASET_ID/$RUN_ID/`. Hand off the run ID and release fingerprint from the finalizer's termination message. Use a new run ID rather than modifying a published prefix.
 
-Shard labels are shard-local and shard manifests are not release inputs. After all indexes succeed, run `em-recon run --orchestrator k8s_indexed --finalize` with the same staged input path and frame, checkpoint directory, release flags and model (or `--model-revision <BLAKE3>`), but with a **separate** output directory. Finalization merges original seam evidence across all indexes before generating global geometry. Size that worker for the merged mesh and dense skeleton/LOD passes, or use `--no-geometry` to publish labels alone. Ray is an alternative for HPC clusters with shared checkpoint/output paths and CUDA workers; use `--orchestrator ray` and `RAY_ADDRESS`. Keep worker clocks synchronized for cross-node overlap measurements.
+The Nautilus finalizer publishes labels and QC without meshes or skeletons. To enable geometry, remove `--no-geometry` and size the CPU worker for global meshes and dense skeleton/LOD passes. Ray is an alternative for HPC clusters with shared checkpoint/output paths and CUDA workers; use `--orchestrator ray` and `RAY_ADDRESS`. Keep worker clocks synchronized for cross-node overlap measurements.
 
 ## SynDB handoff
 
@@ -64,11 +67,7 @@ nix flake check
 nix build .#oci-em-recon
 ```
 
-For NVIDIA GPU pods on Nautilus, build the CUDA 12.4 container from [deploy/Dockerfile.cuda](deploy/Dockerfile.cuda):
-
-```sh
-docker build -f deploy/Dockerfile.cuda -t ghcr.io/caniko/em-recon:cuda .
-```
+The [Docker Hub workflow](.github/workflows/docker-publish.yaml) publishes both variants to `docker.io/caniko/em-recon` as `cpu-<commit>` and `cuda-<commit>`, with additional `cpu-v*` and `cuda-v*` tags on releases. Set `DOCKERHUB_USERNAME` and `DOCKERHUB_PAT` in GitHub Actions to enable publication. The CUDA image uses [deploy/Dockerfile.cuda](deploy/Dockerfile.cuda).
 
 Verify generated Simit wiring and CI workflows after editing `simit.toml` or `flake.nix`:
 

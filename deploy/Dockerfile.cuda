@@ -2,8 +2,9 @@
 # For reproducible CPU/orchestration OCI images, build `.#oci-em-recon` with Nix.
 FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
 
-ARG UV_VERSION=0.6.14
+ARG UV_VERSION=0.13.10
 ARG S5CMD_VERSION=2.3.0
+ARG S5CMD_SHA256=de0fdbfa3aceae55e069ba81a0fc17b2026567637603734a387b2fca06c299b4
 ARG PYTHON_VERSION=3.12
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -23,14 +24,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
        | tar -xz --strip-components=1 -C /usr/local/bin uv-x86_64-unknown-linux-gnu/uv \
     && curl -fsSL "https://github.com/peak/s5cmd/releases/download/v${S5CMD_VERSION}/s5cmd_${S5CMD_VERSION}_Linux-64bit.tar.gz" \
-       | tar -xz -C /usr/local/bin s5cmd
+       -o /tmp/s5cmd.tar.gz \
+    && echo "${S5CMD_SHA256}  /tmp/s5cmd.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/s5cmd.tar.gz -C /usr/local/bin s5cmd \
+    && rm /tmp/s5cmd.tar.gz
 
 WORKDIR /opt/em-recon
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 COPY configs ./configs
 
-RUN uv sync --frozen --no-dev --python "${PYTHON_VERSION}" --extra gpu --extra mesh \
+RUN uv sync --frozen --no-dev --no-cache --python "${PYTHON_VERSION}" --extra gpu --extra mesh \
     && mkdir -p /scratch /shared /config \
     && em-recon --help > /dev/null
 

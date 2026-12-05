@@ -965,6 +965,8 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "tensorstore" },
+    { name = "tifffile", version = "2026.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "tifffile", version = "2026.11.26", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "typer" },
 ]
 
@@ -1024,6 +1026,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "scipy", specifier = ">=1.12" },
     { name = "tensorstore", specifier = ">=0.1.60" },
+    { name = "tifffile", specifier = ">=2024.8.30" },
     { name = "torch", marker = "extra == 'gpu'", specifier = ">=2.3" },
     { name = "trimesh", marker = "extra == 'mesh'", specifier = ">=4.0" },
     { name = "typer", specifier = ">=0.12" },
