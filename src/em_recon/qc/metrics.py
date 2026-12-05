@@ -24,8 +24,9 @@ class VOIResult:
     voi_total: float
 
 
-def variation_of_information(gt_labels: NDArray[Any], pred_labels: NDArray[Any], *,
-                             ignore_background: bool = True) -> VOIResult:
+def variation_of_information(
+    gt_labels: NDArray[Any], pred_labels: NDArray[Any], *, ignore_background: bool = True
+) -> VOIResult:
     """Split = H(Pred|GT), merge = H(GT|Pred), in bits. Ignore GT background only."""
     if gt_labels.shape != pred_labels.shape:
         raise ValueError("GT and prediction shapes differ")
@@ -60,8 +61,13 @@ def _components(size: int, edges: NDArray[Any]) -> tuple[int, NDArray[np.int32]]
 
 
 def expected_run_length(
-    gt_skeleton_edges_or_labels: Sequence[SkeletonResult] | Mapping[int, SkeletonResult] | NDArray[np.uint64],
-    pred_labels: NDArray[Any], resolution_nm: Length3, *, voxel_offset: Index3 = (0, 0, 0),
+    gt_skeleton_edges_or_labels: Sequence[SkeletonResult]
+    | Mapping[int, SkeletonResult]
+    | NDArray[np.uint64],
+    pred_labels: NDArray[Any],
+    resolution_nm: Length3,
+    *,
+    voxel_offset: Index3 = (0, 0, 0),
 ) -> ERLResult:
     """Length-weighted ERL: sum of squared correct run lengths / all GT cable length.
 
@@ -75,7 +81,9 @@ def expected_run_length(
     if isinstance(gt_skeleton_edges_or_labels, np.ndarray):
         if gt_skeleton_edges_or_labels.shape != pred_labels.shape:
             raise ValueError("GT and prediction shapes differ")
-        skeletons = skeletonize_labels(gt_skeleton_edges_or_labels, resolution_nm, voxel_offset=voxel_offset).values()
+        skeletons = skeletonize_labels(
+            gt_skeleton_edges_or_labels, resolution_nm, voxel_offset=voxel_offset
+        ).values()
     elif isinstance(gt_skeleton_edges_or_labels, Mapping):
         skeletons = gt_skeleton_edges_or_labels.values()
     else:
@@ -85,7 +93,9 @@ def expected_run_length(
     objects = set()
     for skeleton in skeletons:
         objects.add(skeleton.label_id)
-        voxels = np.floor(skeleton.vertices_nm[:, ::-1] / resolution_nm - voxel_offset).astype(np.intp)
+        voxels = np.floor(skeleton.vertices_nm[:, ::-1] / resolution_nm - voxel_offset).astype(
+            np.intp
+        )
         in_bounds = np.all((voxels >= 0) & (voxels < pred_labels.shape), axis=1)
         ids = np.zeros(len(voxels), dtype=pred_labels.dtype)
         ids[in_bounds] = pred_labels[tuple(voxels[in_bounds].T)]
@@ -119,17 +129,28 @@ class GeometryQCResult:
     relative_volume_drift: float | None
 
 
-def check_mesh_geometry(mesh: TriangleMesh, pre_smoothing_volume_nm3: float | None = None) -> GeometryQCResult:
+def check_mesh_geometry(
+    mesh: TriangleMesh, pre_smoothing_volume_nm3: float | None = None
+) -> GeometryQCResult:
     _, counts = mesh.edge_face_counts()
     opened = int(np.count_nonzero(counts == 1))
     if pre_smoothing_volume_nm3 is not None and pre_smoothing_volume_nm3 <= 0:
         raise ValueError("pre-smoothing volume must be positive")
-    drift = None if pre_smoothing_volume_nm3 is None else (
-        abs(abs(mesh.signed_volume_nm3()) - pre_smoothing_volume_nm3) / pre_smoothing_volume_nm3
+    drift = (
+        None
+        if pre_smoothing_volume_nm3 is None
+        else (
+            abs(abs(mesh.signed_volume_nm3()) - pre_smoothing_volume_nm3) / pre_smoothing_volume_nm3
+        )
     )
-    return GeometryQCResult(int(np.count_nonzero(counts > 2)), opened, opened == 0,
-                            len(mesh.vertices_nm) - len(counts) + len(mesh.faces),
-                            mesh.num_connected_components(), drift)
+    return GeometryQCResult(
+        int(np.count_nonzero(counts > 2)),
+        opened,
+        opened == 0,
+        len(mesh.vertices_nm) - len(counts) + len(mesh.faces),
+        mesh.num_connected_components(),
+        drift,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,7 +162,9 @@ class SeamContinuityResult:
 
 
 def _component_boundary_rims(
-    mesh: TriangleMesh, edges: NDArray[np.uint32], open_edges: NDArray[np.uint32],
+    mesh: TriangleMesh,
+    edges: NDArray[np.uint32],
+    open_edges: NDArray[np.uint32],
 ) -> list[list[NDArray[np.float64]]]:
     """Group open boundary loops by the connected mesh component that owns them."""
     if not len(open_edges):
@@ -167,8 +190,12 @@ class _FacingRim:
     distance: float
 
     def overlaps(self, other: "_FacingRim", tolerance: float) -> bool:
-        return bool(np.all(np.maximum(self.lower, other.lower)
-                           <= np.minimum(self.upper, other.upper) + tolerance))
+        return bool(
+            np.all(
+                np.maximum(self.lower, other.lower)
+                <= np.minimum(self.upper, other.upper) + tolerance
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,9 +234,11 @@ def _rim_gap(rim: _FacingRim, tree: cKDTree, tolerance: float) -> tuple[float, i
     return float(distances.max()), int(np.count_nonzero(distances > tolerance))
 
 
-def check_seam_continuity(chunk_meshes: Sequence[TriangleMesh],
-                          boundary_planes_nm: Sequence[tuple[int, float]],
-                          tolerance_nm: float) -> SeamContinuityResult:
+def check_seam_continuity(
+    chunk_meshes: Sequence[TriangleMesh],
+    boundary_planes_nm: Sequence[tuple[int, float]],
+    tolerance_nm: float,
+) -> SeamContinuityResult:
     """Compare open seam vertices across opposite sides of XYZ axis planes."""
     if not isfinite(tolerance_nm) or tolerance_nm < 0:
         raise ValueError("expected a finite nonnegative seam tolerance")
@@ -224,7 +253,11 @@ def check_seam_continuity(chunk_meshes: Sequence[TriangleMesh],
             continue
         edges, counts = mesh.edge_face_counts()
         open_edges = edges[counts == 1]
-        boundary = mesh.vertices_nm[np.unique(open_edges)] if len(open_edges) else np.empty((0, 3), dtype=np.float64)
+        boundary = (
+            mesh.vertices_nm[np.unique(open_edges)]
+            if len(open_edges)
+            else np.empty((0, 3), dtype=np.float64)
+        )
         comp_rim_lists = _component_boundary_rims(mesh, edges, open_edges)
         for axis, value in boundary_planes_nm:
             lo, hi = float(mesh.vertices_nm[:, axis].min()), float(mesh.vertices_nm[:, axis].max())
@@ -247,7 +280,9 @@ def check_seam_continuity(chunk_meshes: Sequence[TriangleMesh],
                         rim = rim[distances <= 1e-8]
                     projected = rim[:, transverse_axes]
                     facing.append(
-                        _FacingRim(rim, projected, projected.min(axis=0), projected.max(axis=0), distance)
+                        _FacingRim(
+                            rim, projected, projected.min(axis=0), projected.max(axis=0), distance
+                        )
                     )
                 min_dist = min(r.distance for r in facing)
                 front = [r for r in facing if r.distance <= min_dist + 1e-8]
@@ -273,8 +308,10 @@ def check_seam_continuity(chunk_meshes: Sequence[TriangleMesh],
                 continue
             for j, (b, b_tree, _) in enumerate(upper_trees):
                 if b.distance <= 1e-8 and a.overlaps(b, tolerance_nm):
-                    separation = max(float(a_tree.query(b.transverse)[0].max()),
-                                     float(b_tree.query(a.transverse)[0].max()))
+                    separation = max(
+                        float(a_tree.query(b.transverse)[0].max()),
+                        float(b_tree.query(a.transverse)[0].max()),
+                    )
                     if separation <= tolerance_nm:
                         exact_pairs.append((separation, i, j))
         paired_lower: set[int] = set()
@@ -288,14 +325,23 @@ def check_seam_continuity(chunk_meshes: Sequence[TriangleMesh],
                 distance, count = _rim_gap(matched_rim, tree, tolerance_nm)
                 gap = max(gap, distance)
                 unmatched += count
-        for side_rims, opposite, paired in ((lower, upper_trees, paired_lower), (upper, lower_trees, paired_upper)):
+        for side_rims, opposite, paired in (
+            (lower, upper_trees, paired_lower),
+            (upper, lower_trees, paired_upper),
+        ):
             for i, unmatched_rim in enumerate(side_rims):
                 if i in paired:
                     continue
-                matches = [(float(transverse_tree.query(unmatched_rim.transverse)[0].max()), other.distance, tree)
-                           for other, transverse_tree, tree in opposite
-                           if unmatched_rim.overlaps(other, tolerance_nm)
-                           or max(unmatched_rim.distance, other.distance) <= 1e-8]
+                matches = [
+                    (
+                        float(transverse_tree.query(unmatched_rim.transverse)[0].max()),
+                        other.distance,
+                        tree,
+                    )
+                    for other, transverse_tree, tree in opposite
+                    if unmatched_rim.overlaps(other, tolerance_nm)
+                    or max(unmatched_rim.distance, other.distance) <= 1e-8
+                ]
                 if not matches:
                     unmatched += len(unmatched_rim.points)
                     missing = True
@@ -304,7 +350,9 @@ def check_seam_continuity(chunk_meshes: Sequence[TriangleMesh],
                 distance, count = _rim_gap(unmatched_rim, tree, tolerance_nm)
                 gap = max(gap, distance)
                 unmatched += count
-    return SeamContinuityResult(None if missing else gap, unmatched, not missing and unmatched == 0, missing)
+    return SeamContinuityResult(
+        None if missing else gap, unmatched, not missing and unmatched == 0, missing
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,24 +362,36 @@ class SpineNeckQCResult:
     passed: bool
 
 
-def _containing_components(mesh: TriangleMesh, point: Length3, membership: NDArray[np.int32]) -> set[int]:
+def _containing_components(
+    mesh: TriangleMesh, point: Length3, membership: NDArray[np.int32]
+) -> set[int]:
     # Signed solid angle distinguishes a removed head from a head that is
     # merely closer to the shaft than to any other object.
     a, b, c = (mesh.vertices_nm[mesh.faces] - point).transpose(1, 0, 2)
     na, nb, nc = (np.linalg.norm(v, axis=1) for v in (a, b, c))
     dot = np.einsum
     numerator = dot("ij,ij->i", a, np.cross(b, c))
-    denominator = na * nb * nc + dot("ij,ij->i", a, b) * nc + dot("ij,ij->i", b, c) * na + dot("ij,ij->i", c, a) * nb
-    angles = np.bincount(membership[mesh.faces[:, 0]], weights=2 * np.arctan2(numerator, denominator))
+    denominator = (
+        na * nb * nc
+        + dot("ij,ij->i", a, b) * nc
+        + dot("ij,ij->i", b, c) * na
+        + dot("ij,ij->i", c, a) * nb
+    )
+    angles = np.bincount(
+        membership[mesh.faces[:, 0]], weights=2 * np.arctan2(numerator, denominator)
+    )
     return set(np.flatnonzero(np.abs(angles) > 2 * pi).tolist())
 
 
-def assert_spine_neck_preserved(mesh: TriangleMesh, spine_head_point_nm: Length3,
-                                shaft_point_nm: Length3) -> SpineNeckQCResult:
+def assert_spine_neck_preserved(
+    mesh: TriangleMesh, spine_head_point_nm: Length3, shaft_point_nm: Length3
+) -> SpineNeckQCResult:
     edges, _ = mesh.edge_face_counts()
     count, membership = _components(len(mesh.vertices_nm), edges)
-    connected = bool(_containing_components(mesh, spine_head_point_nm, membership)
-                     & _containing_components(mesh, shaft_point_nm, membership))
+    connected = bool(
+        _containing_components(mesh, spine_head_point_nm, membership)
+        & _containing_components(mesh, shaft_point_nm, membership)
+    )
     return SpineNeckQCResult(connected, count, connected and count == 1)
 
 
@@ -344,12 +404,18 @@ def _report_tree(value: Any) -> Any:
         return [_report_tree(child) for child in value]
     if isinstance(value, np.generic):
         return _report_tree(value.item())
-    if value is None or isinstance(value, (str, bool, int)) or (isinstance(value, float) and isfinite(value)):
+    if (
+        value is None
+        or isinstance(value, (str, bool, int))
+        or (isinstance(value, float) and isfinite(value))
+    ):
         return value
     raise ValueError(f"not a finite QC value: {value!r}")
 
 
-def to_syndb_measurement_observations(dataset_id: str, qc_report: Mapping[str, Any]) -> list[dict[str, Any]]:
+def to_syndb_measurement_observations(
+    dataset_id: str, qc_report: Mapping[str, Any]
+) -> list[dict[str, Any]]:
     """Project scalar metrics with stable dotted names; omit null/text diagnostics."""
     rows: list[dict[str, Any]] = []
 
@@ -363,7 +429,9 @@ def to_syndb_measurement_observations(dataset_id: str, qc_report: Mapping[str, A
         elif isinstance(node, (int, float)):
             metric = path.rsplit(".", 1)[-1]
             unit = "nm" if metric.endswith("_nm") else "bit" if metric.startswith("voi_") else "1"
-            rows.append({"dataset_id": dataset_id, "metric_name": path, "value": float(node), "unit": unit})
+            rows.append(
+                {"dataset_id": dataset_id, "metric_name": path, "value": float(node), "unit": unit}
+            )
 
     visit("", _report_tree(qc_report))
     return rows

@@ -59,8 +59,14 @@ def _file_revision(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _predictor(model: Path | None, reference: bool, model_revision: str | None,
-               architecture: ResidualUNet3D, *, finalize: bool = False) -> tuple[PredictorFactory | None, str]:
+def _predictor(
+    model: Path | None,
+    reference: bool,
+    model_revision: str | None,
+    architecture: ResidualUNet3D,
+    *,
+    finalize: bool = False,
+) -> tuple[PredictorFactory | None, str]:
     if model is not None and not reference:
         revision = _file_revision(model)
         if model_revision is not None and model_revision != revision:
@@ -72,7 +78,9 @@ def _predictor(model: Path | None, reference: bool, model_revision: str | None,
         return partial(AnalyticalEMPredictor, architecture), "reference-v1"
     if finalize and model is None and model_revision:
         return None, model_revision
-    raise typer.BadParameter("use exactly one of --model or --reference-predictor (not a trained model)")
+    raise typer.BadParameter(
+        "use exactly one of --model or --reference-predictor (not a trained model)"
+    )
 
 
 @app.command()
@@ -91,8 +99,12 @@ def run(
     visibility: Annotated[Visibility, typer.Option()] = "private",
     shard_index: Annotated[int | None, typer.Option()] = None,
     shard_count: Annotated[int | None, typer.Option()] = None,
-    finalize: Annotated[bool, typer.Option(help="Stitch all checkpointed chunks without inference.")] = False,
-    chunks_only: Annotated[bool, typer.Option(help="Persist chunk checkpoints without publishing a volume.")] = False,
+    finalize: Annotated[
+        bool, typer.Option(help="Stitch all checkpointed chunks without inference.")
+    ] = False,
+    chunks_only: Annotated[
+        bool, typer.Option(help="Persist chunk checkpoints without publishing a volume.")
+    ] = False,
     geometry: Annotated[bool, typer.Option("--geometry/--no-geometry")] = True,
     layer_uri: Annotated[str | None, typer.Option()] = None,
     emit_syndb_manifest: Annotated[Path | None, typer.Option()] = None,
@@ -100,22 +112,41 @@ def run(
     """Run the hybrid pipeline and write its output and manifest."""
     settings = PipelineConfig.from_yaml(config)
     if orchestrator is not None:
-        settings = settings.model_copy(update={"hardware": settings.hardware.model_copy(update={"orchestrator": orchestrator})})
-    if emit_syndb_manifest is not None and (chunks_only or (settings.hardware.orchestrator == "k8s_indexed" and not finalize)):
+        settings = settings.model_copy(
+            update={"hardware": settings.hardware.model_copy(update={"orchestrator": orchestrator})}
+        )
+    if emit_syndb_manifest is not None and (
+        chunks_only or (settings.hardware.orchestrator == "k8s_indexed" and not finalize)
+    ):
         raise typer.BadParameter("emit a SynDB manifest only for a finalized release")
     if emit_syndb_manifest is not None and settings.segmentation.mode == "organelle_continuous":
-        raise typer.BadParameter("--emit-syndb-manifest requires single-channel unsigned instance labels; "
-                                 "use em-recon mesh-roi for continuous float32 SDF or logits")
+        raise typer.BadParameter(
+            "--emit-syndb-manifest requires single-channel unsigned instance labels; "
+            "use em-recon mesh-roi for continuous float32 SDF or logits"
+        )
     if chunks_only and finalize:
         raise typer.BadParameter("--finalize and --chunks-only are mutually exclusive")
-    architecture = ResidualUNet3D(mode=settings.segmentation.mode, organelle_channels=settings.segmentation.organelle_channels)
-    factory, fingerprint = _predictor(model, reference_predictor, model_revision, architecture, finalize=finalize)
+    architecture = ResidualUNet3D(
+        mode=settings.segmentation.mode, organelle_channels=settings.segmentation.organelle_channels
+    )
+    factory, fingerprint = _predictor(
+        model, reference_predictor, model_revision, architecture, finalize=finalize
+    )
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    runner = HybridPipelineRunner(settings, predictor_factory=factory, architecture=architecture, model_revision=fingerprint)
-    result = runner.run(input_store, output_store, ChunkCheckpointStore(checkpoint_dir),
-                        PipelineRelease(dataset_id, revision, license, visibility, layer_uri=layer_uri),
-                        shard_index=shard_index, shard_count=shard_count, finalize=finalize,
-                        export_geometry=geometry, chunks_only=chunks_only)
+    runner = HybridPipelineRunner(
+        settings, predictor_factory=factory, architecture=architecture, model_revision=fingerprint
+    )
+    result = runner.run(
+        input_store,
+        output_store,
+        ChunkCheckpointStore(checkpoint_dir),
+        PipelineRelease(dataset_id, revision, license, visibility, layer_uri=layer_uri),
+        shard_index=shard_index,
+        shard_count=shard_count,
+        finalize=finalize,
+        export_geometry=geometry,
+        chunks_only=chunks_only,
+    )
     if emit_syndb_manifest is not None and result.manifest is not None:
         write_json(emit_syndb_manifest, result.manifest.model_dump(mode="json"))
     typer.echo(dumps({"output": str(result.output_dir), **result.telemetry}, sort_keys=True))
@@ -132,7 +163,9 @@ def _box(value: str) -> tuple[Index3, Index3]:
 @app.command()
 def mesh_roi(
     input_store: Annotated[Path, typer.Option()],
-    object_ids: Annotated[str, typer.Option(help="Comma-separated positive IDs; channels follow this order.")],
+    object_ids: Annotated[
+        str, typer.Option(help="Comma-separated positive IDs; channels follow this order.")
+    ],
     bbox: Annotated[str, typer.Option(help="Volume-relative z,y,x,nz,ny,nx.")],
     output: Annotated[Path, typer.Option(help=".ply or .glb; multiple objects get ID suffixes.")],
     backend: Annotated[ROIBackend, typer.Option()] = "cpu_narrowband_sdf",
@@ -171,19 +204,31 @@ def mesh_roi(
         if stored_field:
             channels = fields if fields.ndim == 4 else fields[None]
             if any(not 1 <= label <= len(channels) for label in ids):
-                raise typer.BadParameter("continuous store object IDs are one-based channel numbers")
+                raise typer.BadParameter(
+                    "continuous store object IDs are one-based channel numbers"
+                )
             continuous = {label: channels[label - 1] for label in ids}
         else:
             continuous = dict(zip(ids, fields, strict=True)) if fields.ndim == 4 else fields
-    meshes = mesh_sparse_roi(ids, origin, shape, store.resolution_nm, labels=labels, continuous=continuous,
-                             voxel_offset=store.voxel_offset, backend=backend,
-                             field_kind="logits" if field_kind == "logits" else "sdf")
+    meshes = mesh_sparse_roi(
+        ids,
+        origin,
+        shape,
+        store.resolution_nm,
+        labels=labels,
+        continuous=continuous,
+        voxel_offset=store.voxel_offset,
+        backend=backend,
+        field_kind="logits" if field_kind == "logits" else "sdf",
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     telemetry = {}
     for label, (mesh, stats) in meshes.items():
         path = output if len(ids) == 1 else output.with_stem(f"{output.stem}-{label}")
         if not len(mesh.faces):
-            raise typer.BadParameter(f"object {label} has no extractable zero isosurface in the ROI")
+            raise typer.BadParameter(
+                f"object {label} has no extractable zero isosurface in the ROI"
+            )
         (export_glb if output.suffix == ".glb" else export_ply)(mesh, path)
         telemetry[label] = {"mesh_path": str(path), **asdict(stats)}
     write_json(telemetry_out or output.with_suffix(".telemetry.json"), telemetry)
@@ -199,7 +244,9 @@ def benchmark(
 ) -> None:
     """Benchmark inference through checkpointing and agglomeration."""
     settings = PipelineConfig.from_yaml(config)
-    architecture = ResidualUNet3D(mode=settings.segmentation.mode, organelle_channels=settings.segmentation.organelle_channels)
+    architecture = ResidualUNet3D(
+        mode=settings.segmentation.mode, organelle_channels=settings.segmentation.organelle_channels
+    )
     factory = None if model is None else partial(load_torch_predictor, model, architecture)
     stats = benchmark_pipeline(settings, input_store, predictor_factory=factory)
     if output is not None:
@@ -216,20 +263,34 @@ def _read_mesh(path: Path) -> TriangleMesh:
     label = int(path.stem) if path.stem.isdigit() else 1
     if path.suffix == ".npz":
         with np.load(path, allow_pickle=False) as data:
-            return TriangleMesh(label, data["vertices_nm"], data["faces"].astype(np.uint32, copy=False))
+            return TriangleMesh(
+                label, data["vertices_nm"], data["faces"].astype(np.uint32, copy=False)
+            )
     # Read the binary PLY layout exported by mesh_types.export_ply.
     with path.open("rb") as source:
-        if source.readline() != b"ply\n" or source.readline() != b"format binary_little_endian 1.0\n":
+        if (
+            source.readline() != b"ply\n"
+            or source.readline() != b"format binary_little_endian 1.0\n"
+        ):
             raise typer.BadParameter("QC expects em-recon binary PLY or a mesh NPZ")
         vb = source.readline().split()
         vertex_properties = b"property double x\nproperty double y\nproperty double z\n"
-        if vb[:2] != [b"element", b"vertex"] or source.read(len(vertex_properties)) != vertex_properties:
+        if (
+            vb[:2] != [b"element", b"vertex"]
+            or source.read(len(vertex_properties)) != vertex_properties
+        ):
             raise typer.BadParameter("unexpected em-recon PLY vertex layout")
         fb = source.readline().split()
-        if fb[:2] != [b"element", b"face"] or source.readline() != b"property list uchar uint vertex_indices\n" or source.readline() != b"end_header\n":
+        if (
+            fb[:2] != [b"element", b"face"]
+            or source.readline() != b"property list uchar uint vertex_indices\n"
+            or source.readline() != b"end_header\n"
+        ):
             raise typer.BadParameter("unexpected em-recon PLY face layout")
         vertices = np.fromfile(source, dtype="<f8", count=int(vb[2]) * 3).reshape(-1, 3)
-        faces = np.fromfile(source, dtype=[("count", "u1"), ("indices", "<u4", 3)], count=int(fb[2]))
+        faces = np.fromfile(
+            source, dtype=[("count", "u1"), ("indices", "<u4", 3)], count=int(fb[2])
+        )
         if len(vertices) != int(vb[2]) or len(faces) != int(fb[2]) or np.any(faces["count"] != 3):
             raise typer.BadParameter("invalid binary PLY payload")
         return TriangleMesh(label, vertices, faces["indices"])
@@ -250,10 +311,17 @@ def qc(
     output: Annotated[Path, typer.Option()],
     gt: Annotated[Path | None, typer.Option()] = None,
     prediction: Annotated[Path | None, typer.Option()] = None,
-    mesh: Annotated[list[Path] | None, typer.Option(help="em-recon PLY or NPZ containing vertices_nm and faces.")] = None,
-    seam_plane: Annotated[list[str] | None, typer.Option(help="Repeat for each seam, e.g. x:128.")] = None,
+    mesh: Annotated[
+        list[Path] | None,
+        typer.Option(help="em-recon PLY or NPZ containing vertices_nm and faces."),
+    ] = None,
+    seam_plane: Annotated[
+        list[str] | None, typer.Option(help="Repeat for each seam, e.g. x:128.")
+    ] = None,
     tolerance_nm: Annotated[float, typer.Option()] = 1e-5,
-    spine_head: Annotated[str | None, typer.Option(help="x,y,z in nm; requires exactly one mesh.")] = None,
+    spine_head: Annotated[
+        str | None, typer.Option(help="x,y,z in nm; requires exactly one mesh.")
+    ] = None,
     shaft: Annotated[str | None, typer.Option(help="x,y,z in nm.")] = None,
     pre_smoothing_volume_nm3: Annotated[float | None, typer.Option()] = None,
     syndb_hitl_qc_out: Annotated[Path | None, typer.Option()] = None,
@@ -268,13 +336,21 @@ def qc(
             raise typer.BadParameter("GT and prediction coordinate frames differ")
         expected, actual = a.read_region((0, 0, 0), a.shape), b.read_region((0, 0, 0), b.shape)
         report["voi"] = asdict(variation_of_information(expected, actual))
-        report["erl"] = asdict(expected_run_length(expected.astype(np.uint64, copy=False), actual, a.resolution_nm,
-                                                   voxel_offset=a.voxel_offset))
+        report["erl"] = asdict(
+            expected_run_length(
+                expected.astype(np.uint64, copy=False),
+                actual,
+                a.resolution_nm,
+                voxel_offset=a.voxel_offset,
+            )
+        )
     elif gt is not None or prediction is not None:
         raise typer.BadParameter("--gt and --prediction are required together")
     meshes = [_read_mesh(path) for path in mesh or ()]
     if meshes:
-        report["geometry"] = [asdict(check_mesh_geometry(item, pre_smoothing_volume_nm3)) for item in meshes]
+        report["geometry"] = [
+            asdict(check_mesh_geometry(item, pre_smoothing_volume_nm3)) for item in meshes
+        ]
     if seam_plane:
         if not meshes:
             raise typer.BadParameter("--seam-plane requires a --mesh")
@@ -291,7 +367,9 @@ def qc(
     if spine_head is not None or shaft is not None:
         if len(meshes) != 1 or spine_head is None or shaft is None:
             raise typer.BadParameter("supply both --spine-head and --shaft with exactly one mesh")
-        report["spine_neck"] = asdict(assert_spine_neck_preserved(meshes[0], _point(spine_head), _point(shaft)))
+        report["spine_neck"] = asdict(
+            assert_spine_neck_preserved(meshes[0], _point(spine_head), _point(shaft))
+        )
     if not report:
         raise typer.BadParameter("supply GT/prediction stores or at least one mesh")
     if measurements_out is not None and dataset_id is None:

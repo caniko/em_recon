@@ -109,7 +109,10 @@ class ChunkCheckpointStore:
             record = loads(self._receipt(origin).read_text())
         except FileNotFoundError:
             return None
-        if record["chunk_origin_zyx"] != list(origin) or record["status"] not in ("completed", "skipped"):
+        if record["chunk_origin_zyx"] != list(origin) or record["status"] not in (
+            "completed",
+            "skipped",
+        ):
             raise ValueError(f"invalid checkpoint for {origin}")
         return cast(CheckpointStatus, record["status"])
 
@@ -140,13 +143,17 @@ class ChunkCheckpointStore:
             normalized = loads(dumps(identity))
             if path.exists():
                 if loads(path.read_text()) != normalized:
-                    raise ValueError("checkpoint directory belongs to a different input, model, configuration, or release")
+                    raise ValueError(
+                        "checkpoint directory belongs to a different input, model, configuration, or release"
+                    )
             else:
                 write_json(path, normalized)
             if shard_count is not None:
                 layout = self.path / "shard-layout.json"
                 if layout.exists() and loads(layout.read_text()) != shard_count:
-                    raise ValueError("checkpoint directory was initialized with a different shard count")
+                    raise ValueError(
+                        "checkpoint directory was initialized with a different shard count"
+                    )
                 if not layout.exists():
                     write_json(layout, shard_count)
 
@@ -162,11 +169,20 @@ class ChunkCheckpointStore:
         packet = self.path / "chunks" / f"{_chunk_key(origin)}.npz"
         payload: dict[str, Any] = {"quantile": chunk.seam_packet.quantile}
         for name, face in chunk.seam_packet.faces.items():
-            for key in ("labels", "label_pairs", "mean_affinity", "quantile_affinity", "cross_boundary", "outgoing_samples"):
+            for key in (
+                "labels",
+                "label_pairs",
+                "mean_affinity",
+                "quantile_affinity",
+                "cross_boundary",
+                "outgoing_samples",
+            ):
                 value = getattr(face, key)
                 if value is not None:
                     payload[f"{name}_{key}"] = value
-        _atomic_write(labels, lambda target: np.save(target, chunk.local_labels, allow_pickle=False))
+        _atomic_write(
+            labels, lambda target: np.save(target, chunk.local_labels, allow_pickle=False)
+        )
         _atomic_write(packet, lambda target: np.savez(target, **payload))
         self.mark(origin, "completed")
         return "completed"
@@ -189,7 +205,9 @@ class ChunkCheckpointStore:
         if status == "skipped":
             return None
         stem = self.path / "chunks" / _chunk_key(origin)
-        return ChunkLocalFile(origin, stem.with_suffix(".npy"), self._load_seam(stem, origin, shape))
+        return ChunkLocalFile(
+            origin, stem.with_suffix(".npy"), self._load_seam(stem, origin, shape)
+        )
 
     @staticmethod
     def _load_seam(stem: Path, origin: Index3, shape: Index3) -> SeamPacket:
@@ -198,9 +216,14 @@ class ChunkCheckpointStore:
             for axis in "zyx":
                 for side in ("min", "max"):
                     name = cast(FaceName, f"{axis}_{side}")
-                    faces[name] = SeamFace(packet[f"{name}_labels"], packet[f"{name}_label_pairs"],
-                                           packet[f"{name}_mean_affinity"], packet[f"{name}_quantile_affinity"],
-                                           bool(packet[f"{name}_cross_boundary"]), packet.get(f"{name}_outgoing_samples"))
+                    faces[name] = SeamFace(
+                        packet[f"{name}_labels"],
+                        packet[f"{name}_label_pairs"],
+                        packet[f"{name}_mean_affinity"],
+                        packet[f"{name}_quantile_affinity"],
+                        bool(packet[f"{name}_cross_boundary"]),
+                        packet.get(f"{name}_outgoing_samples"),
+                    )
             return SeamPacket(origin, shape, faces, float(packet["quantile"]))
 
     def save_continuous(self, origin: Index3, field: FloatArray) -> CheckpointStatus:
@@ -221,7 +244,9 @@ class ChunkCheckpointStore:
         return (int(loads(layout.read_text())) or None) if layout.exists() else None
 
 
-def partition_chunks(chunks: Iterable[Chunk], shard_index: int, shard_count: int) -> Iterator[Chunk]:
+def partition_chunks(
+    chunks: Iterable[Chunk], shard_index: int, shard_count: int
+) -> Iterator[Chunk]:
     if shard_count <= 0 or not 0 <= shard_index < shard_count:
         raise ValueError("require 0 <= shard_index < shard_count")
     for number, chunk in enumerate(chunks):
@@ -261,9 +286,14 @@ class _GPUWork:
 def _inference_halo(config: PipelineConfig) -> Index3:
     # A seam voxel sits one step outside the core on its positive face.
     # Include every global window containing that voxel as well as the core.
-    z, y, x = (max(h, w) for h, w in zip(
-        config.segmentation.halo_zyx, config.segmentation.model_window_shape, strict=True,
-    ))
+    z, y, x = (
+        max(h, w)
+        for h, w in zip(
+            config.segmentation.halo_zyx,
+            config.segmentation.model_window_shape,
+            strict=True,
+        )
+    )
     return z, y, x
 
 
@@ -274,8 +304,13 @@ def _intensity_scale(dtype: np.dtype[np.generic]) -> float:
 
 
 class GPUStageActor:
-    def __init__(self, hardware: HardwareConfig, architecture: ResidualUNet3D, predictor: PredictorFactory,
-                 config: PipelineConfig) -> None:
+    def __init__(
+        self,
+        hardware: HardwareConfig,
+        architecture: ResidualUNet3D,
+        predictor: PredictorFactory,
+        config: PipelineConfig,
+    ) -> None:
         self.halo = _inference_halo(config)
         self._source: KvikIOStore | None = None
         if hardware.device != "cpu":
@@ -288,8 +323,14 @@ class GPUStageActor:
         if torch is not None and isinstance(self.predictor, torch.nn.Module):
             self.device_reads = hardware.device != "cpu" and torch.cuda.is_available()
             if self.device_reads:
-                index = next((p.device.index for p in chain(self.predictor.parameters(), self.predictor.buffers())
-                              if p.is_cuda), None)
+                index = next(
+                    (
+                        p.device.index
+                        for p in chain(self.predictor.parameters(), self.predictor.buffers())
+                        if p.is_cuda
+                    ),
+                    None,
+                )
                 self.cuda_device_index = torch.cuda.current_device() if index is None else index
                 torch.cuda.set_device(self.cuda_device_index)
             if config.segmentation.use_torch_compile:
@@ -298,32 +339,47 @@ class GPUStageActor:
         wz, wy, wx = config.segmentation.model_window_shape
         hz, hy, hx = config.segmentation.halo_zyx
         overlap = (min(max(1, hz), wz // 2), min(max(1, hy), wy // 2), min(max(1, hx), wx // 2))
-        self.infer = SlidingWindowInferer(architecture, (wz, wy, wx), overlap, device=hardware.device,
-                                          cuda_device_index=self.cuda_device_index)
-        self.post_process = LocalPostProcessor(config.anisotropy.voxel_resolution_nm,
-                                               affinity_threshold=config.agglomeration.affinity_threshold)
+        self.infer = SlidingWindowInferer(
+            architecture,
+            (wz, wy, wx),
+            overlap,
+            device=hardware.device,
+            cuda_device_index=self.cuda_device_index,
+        )
+        self.post_process = LocalPostProcessor(
+            config.anisotropy.voxel_resolution_nm,
+            affinity_threshold=config.agglomeration.affinity_threshold,
+        )
 
-    def read_and_process(self, path: Path, chunk: Chunk, io: IOConfig,
-                         slice_defect_flags: NDArray[np.bool_] | None) -> _GPUWork:
+    def read_and_process(
+        self, path: Path, chunk: Chunk, io: IOConfig, slice_defect_flags: NDArray[np.bool_] | None
+    ) -> _GPUWork:
         if self._source is None:
             self._source = KvikIOStore.open(path, io=io, cuda_device_index=self.cuda_device_index)
         tile = self._source.read_halo_tile(*chunk, self.halo, pad_mode="clip")
         return self.process(tile, self._source.shape, slice_defect_flags)
 
-    def process(self, tile: TileBatch, volume_shape: Index3,
-                slice_defect_flags: NDArray[np.bool_] | None) -> _GPUWork:
+    def process(
+        self, tile: TileBatch, volume_shape: Index3, slice_defect_flags: NDArray[np.bool_] | None
+    ) -> _GPUWork:
         started = time()
         defect_upload = 0
         with StageProfiler() as profiler, profiler.stage("inference_postproc", lane="gpu"):
             z, y, x = (o - h for o, h in zip(tile.core_origin, tile.halo_zyx, strict=True))
-            infer = replace_dataclass(self.infer, tile_origin_zyx=(z, y, x), volume_shape_zyx=volume_shape)
+            infer = replace_dataclass(
+                self.infer, tile_origin_zyx=(z, y, x), volume_shape_zyx=volume_shape
+            )
             result = infer(tile.data, self.predictor)
             on_cuda = result.telemetry.device != "cpu"
             if result.mode == "organelle_continuous":
                 core = result.prediction[(slice(None), *tile.core_slices)]
                 data: ChunkLocalOutput | FloatArray
-                data = np.ascontiguousarray(core if isinstance(core, np.ndarray) else core.cpu().numpy())
-                transfers = TransferTelemetry(0, 0, 0, 0, 0, 0, 0, data.nbytes if on_cuda else 0, 1.0)
+                data = np.ascontiguousarray(
+                    core if isinstance(core, np.ndarray) else core.cpu().numpy()
+                )
+                transfers = TransferTelemetry(
+                    0, 0, 0, 0, 0, 0, 0, data.nbytes if on_cuda else 0, 1.0
+                )
             else:
                 # Only scalar EM is intensity data. Multichannel model inputs
                 # are not subject to raw-intensity defect thresholds.
@@ -332,18 +388,36 @@ class GPUStageActor:
                 if slice_defect_flags is not None:
                     xp = array_module(raw)
                     scale = _intensity_scale(raw.dtype)
-                    defect = detect_defects(raw, 96 * scale, 250 * scale, scale,
-                                            slice_defect_flags=slice_defect_flags[z:z + raw.shape[0]])
+                    defect = detect_defects(
+                        raw,
+                        96 * scale,
+                        250 * scale,
+                        scale,
+                        slice_defect_flags=slice_defect_flags[z : z + raw.shape[0]],
+                    )
                     if on_cuda and xp is np:
                         defect_upload = defect.nbytes
-                local = self.post_process.process(result.prediction, affinity_offsets=result.affinity_offsets,
-                                                  chunk_origin_zyx=tile.core_origin, defect_mask=defect,
-                                                  core_slices=tile.core_slices, valid_slices=tile.valid_slices)
+                local = self.post_process.process(
+                    result.prediction,
+                    affinity_offsets=result.affinity_offsets,
+                    chunk_origin_zyx=tile.core_origin,
+                    defect_mask=defect,
+                    core_slices=tile.core_slices,
+                    valid_slices=tile.valid_slices,
+                )
                 data = ChunkLocalOutput(tile.core_origin, local.local_labels, local.seam_packet)
                 transfers = local.telemetry
         z, y, x = tile.core_shape
-        return _GPUWork(tile.core_origin, data, z * y * x, transfers, result.telemetry.upload_bytes + defect_upload,
-                        result.telemetry.device, started, profiler.to_json_dict())
+        return _GPUWork(
+            tile.core_origin,
+            data,
+            z * y * x,
+            transfers,
+            result.telemetry.upload_bytes + defect_upload,
+            result.telemetry.device,
+            started,
+            profiler.to_json_dict(),
+        )
 
 
 class CPUAgglomActor:
@@ -360,10 +434,15 @@ class CPUAgglomActor:
         cpu_stats = profiler.to_json_dict()
         transfer = work.transfers
         telemetry = {
-            "stage": "chunk", "origin_zyx": work.origin, "status": status,
-            "device": work.device, "gpu_seconds": work.telemetry["wall_seconds"],
-            "cpu_seconds": cpu_stats["wall_seconds"], "cpu_started_utc_s": start_utc_s,
-            "gpu_started_utc_s": work.start_utc_s, "cpu_peak_rss_bytes": cpu_stats["peak_rss_bytes"],
+            "stage": "chunk",
+            "origin_zyx": work.origin,
+            "status": status,
+            "device": work.device,
+            "gpu_seconds": work.telemetry["wall_seconds"],
+            "cpu_seconds": cpu_stats["wall_seconds"],
+            "cpu_started_utc_s": start_utc_s,
+            "gpu_started_utc_s": work.start_utc_s,
+            "cpu_peak_rss_bytes": cpu_stats["peak_rss_bytes"],
             "peak_rss_bytes": work.telemetry["peak_rss_bytes"],
             "peak_vram_bytes": work.telemetry["peak_vram_bytes"],
             "dense_affinity_bytes_crossed_pcie": transfer.dense_affinity_bytes_crossed_pcie,
@@ -371,32 +450,68 @@ class CPUAgglomActor:
             "seam_affinity_pcie_bytes": transfer.seam_affinity_pcie_bytes,
             "continuous_bytes_crossed_pcie": transfer.continuous_bytes_crossed_pcie,
             "affinity_bytes_in_vram": transfer.affinity_bytes_in_vram,
-            "pcie_bytes_transferred": transfer.pcie_bytes_transferred + work.upload_bytes + transfer.continuous_bytes_crossed_pcie,
+            "pcie_bytes_transferred": transfer.pcie_bytes_transferred
+            + work.upload_bytes
+            + transfer.continuous_bytes_crossed_pcie,
         }
         return telemetry, work.voxels
 
-    def agglomerate(self, chunks: Iterable[Chunk], source_shape: Index3, config: PipelineConfig,
-                    output: Path, release: PipelineRelease) -> ReleaseManifest:
-        payloads = (chunk for origin, shape in chunks
-                    if (chunk := self.checkpoint.label_file(origin, shape)) is not None)
-        solver = AgglomerationSolver(merge_threshold=config.agglomeration.affinity_threshold,
-                                     mutex_threshold=config.agglomeration.affinity_threshold)
-        agg = agglomerate_to_store(payloads, output, resolution_nm=config.anisotropy.voxel_resolution_nm,
-                                   dataset_id=release.dataset_id, layer_name=release.layer_name or "segmentation",
-                                   revision=release.revision, license=release.license, visibility=release.visibility,
-                                   voxel_offset=config.anisotropy.voxel_offset, volume_shape=source_shape,
-                                   solver=solver, io=config.io)
+    def agglomerate(
+        self,
+        chunks: Iterable[Chunk],
+        source_shape: Index3,
+        config: PipelineConfig,
+        output: Path,
+        release: PipelineRelease,
+    ) -> ReleaseManifest:
+        payloads = (
+            chunk
+            for origin, shape in chunks
+            if (chunk := self.checkpoint.label_file(origin, shape)) is not None
+        )
+        solver = AgglomerationSolver(
+            merge_threshold=config.agglomeration.affinity_threshold,
+            mutex_threshold=config.agglomeration.affinity_threshold,
+        )
+        agg = agglomerate_to_store(
+            payloads,
+            output,
+            resolution_nm=config.anisotropy.voxel_resolution_nm,
+            dataset_id=release.dataset_id,
+            layer_name=release.layer_name or "segmentation",
+            revision=release.revision,
+            license=release.license,
+            visibility=release.visibility,
+            voxel_offset=config.anisotropy.voxel_offset,
+            volume_shape=source_shape,
+            solver=solver,
+            io=config.io,
+        )
         assert agg.manifest is not None
         return agg.manifest
 
-    def assemble_continuous(self, chunks: Iterable[Chunk], shape: Index3, config: PipelineConfig,
-                            output: Path, release: PipelineRelease, channels: int, *,
-                            is_complete_global: bool) -> ReleaseManifest:
+    def assemble_continuous(
+        self,
+        chunks: Iterable[Chunk],
+        shape: Index3,
+        config: PipelineConfig,
+        output: Path,
+        release: PipelineRelease,
+        channels: int,
+        *,
+        is_complete_global: bool,
+    ) -> ReleaseManifest:
         io = config.io
         frame = config.anisotropy
         single_precomputed = io.format == "precomputed" and channels == 1
-        store = VolumeStore.create(output, shape if single_precomputed else (channels, *shape), np.float32,
-                                   resolution_nm=frame.voxel_resolution_nm, voxel_offset=frame.voxel_offset, io=io)
+        store = VolumeStore.create(
+            output,
+            shape if single_precomputed else (channels, *shape),
+            np.float32,
+            resolution_nm=frame.voxel_resolution_nm,
+            voxel_offset=frame.voxel_offset,
+            io=io,
+        )
         written_chunks = []
         for origin, _ in chunks:
             data = self.checkpoint.load_continuous(origin)
@@ -404,17 +519,30 @@ class CPUAgglomActor:
             if not is_complete_global:
                 written_chunks.append(origin)
         write_json(output / "field.json", {"field_kind": config.segmentation.organelle_kind})
-        write_json(output / "coverage.json", {"is_complete_global": is_complete_global,
-                                              "chunk_shape_zyx": io.chunk_shape, "written_chunks": written_chunks})
-        return store.build_release_manifest(dataset_id=release.dataset_id, layer_name=release.layer_name or "continuous",
-                                            revision=release.revision, license=release.license,
-                                            visibility=release.visibility, io=io)
+        write_json(
+            output / "coverage.json",
+            {
+                "is_complete_global": is_complete_global,
+                "chunk_shape_zyx": io.chunk_shape,
+                "written_chunks": written_chunks,
+            },
+        )
+        return store.build_release_manifest(
+            dataset_id=release.dataset_id,
+            layer_name=release.layer_name or "continuous",
+            revision=release.revision,
+            license=release.license,
+            visibility=release.visibility,
+            io=io,
+        )
 
 
 class CPUMeshActor:
     def export(self, volume_path: Path, output: Path, config: PipelineConfig) -> None:
         volume = VolumeStore.open(volume_path)
-        tiled = mesh_volume_store(volume, config.io.chunk_shape, options=SurfaceNetsOptions(extract_contacts=False))
+        tiled = mesh_volume_store(
+            volume, config.io.chunk_shape, options=SurfaceNetsOptions(extract_contacts=False)
+        )
         meshes = output / "meshes"
         meshes.mkdir()
         for label, mesh in tiled.meshes.items():
@@ -422,25 +550,41 @@ class CPUMeshActor:
         del tiled
         dense = volume.read_region((0, 0, 0), volume.shape).astype(np.uint64, copy=False)
         fraction = config.meshing.target_face_fraction
-        mesh_lod_pyramid(dense, output / "lod", volume.resolution_nm, voxel_offset=volume.voxel_offset,
-                         num_lods=1 if fraction == 1 else 3, face_fraction=0.5 if fraction == 1 else fraction)
+        mesh_lod_pyramid(
+            dense,
+            output / "lod",
+            volume.resolution_nm,
+            voxel_offset=volume.voxel_offset,
+            num_lods=1 if fraction == 1 else 3,
+            face_fraction=0.5 if fraction == 1 else fraction,
+        )
         skeletons = output / "skeletons"
         skeletons.mkdir()
-        for label, skeleton in skeletonize_labels(dense, volume.resolution_nm,
-                                                   voxel_offset=volume.voxel_offset).items():
+        for label, skeleton in skeletonize_labels(
+            dense, volume.resolution_nm, voxel_offset=volume.voxel_offset
+        ).items():
             if skeleton.morphometrics.cable_length_nm >= config.skeleton.min_branch_length_nm:
                 export_swc(skeleton, skeletons / f"{label}.swc")
 
 
 class HybridPipelineRunner:
-    def __init__(self, config: PipelineConfig, *, predictor_factory: PredictorFactory | None = None,
-                 architecture: ResidualUNet3D | None = None, model_revision: str | None = None,
-                 ray_local_fallback: bool = False) -> None:
+    def __init__(
+        self,
+        config: PipelineConfig,
+        *,
+        predictor_factory: PredictorFactory | None = None,
+        architecture: ResidualUNet3D | None = None,
+        model_revision: str | None = None,
+        ray_local_fallback: bool = False,
+    ) -> None:
         self.config = config
-        self.architecture = architecture or ResidualUNet3D(mode=config.segmentation.mode,
-                                                          organelle_channels=config.segmentation.organelle_channels)
+        self.architecture = architecture or ResidualUNet3D(
+            mode=config.segmentation.mode, organelle_channels=config.segmentation.organelle_channels
+        )
         if self.architecture.mode == "neurite_aff_lsd" and min(config.segmentation.halo_zyx) < 1:
-            raise ValueError("hybrid segmentation requires >=1 halo voxel on each axis for seam affinities")
+            raise ValueError(
+                "hybrid segmentation requires >=1 halo voxel on each axis for seam affinities"
+            )
         self.predictor_factory = predictor_factory
         self.model_revision = model_revision
         self.ray_local_fallback = ray_local_fallback
@@ -452,44 +596,78 @@ class HybridPipelineRunner:
 
     def _prefetch(self, source: VolumeStore, pending: Iterable[Chunk]) -> PinnedPrefetcher:
         cfg = self.config
-        return PinnedPrefetcher(source, pending, _inference_halo(cfg),
-                                 max_in_flight=cfg.hardware.max_in_flight_chunks,
-                                 num_workers=cfg.io.prefetch_workers, hold_slots=True, pad_mode="clip",
-                                 pin_memory=cfg.io.pin_memory and cfg.hardware.device != "cpu")
+        return PinnedPrefetcher(
+            source,
+            pending,
+            _inference_halo(cfg),
+            max_in_flight=cfg.hardware.max_in_flight_chunks,
+            num_workers=cfg.io.prefetch_workers,
+            hold_slots=True,
+            pad_mode="clip",
+            pin_memory=cfg.io.pin_memory and cfg.hardware.device != "cpu",
+        )
 
     @staticmethod
-    def _record(profiler: StageProfiler, result: tuple[dict[str, Any], int], *, remote: bool = False) -> None:
+    def _record(
+        profiler: StageProfiler, result: tuple[dict[str, Any], int], *, remote: bool = False
+    ) -> None:
         telemetry, voxels = result
-        profiler.record_work(voxels=voxels, pcie_bytes=telemetry["pcie_bytes_transferred"],
-                             affinity_bytes_in_vram=telemetry["affinity_bytes_in_vram"],
-                             dense_affinity_bytes_crossed_pcie=telemetry["dense_affinity_bytes_crossed_pcie"],
-                             seam_affinity_payload_bytes=telemetry["seam_affinity_payload_bytes"],
-                             seam_affinity_pcie_bytes=telemetry["seam_affinity_pcie_bytes"],
-                             continuous_bytes_crossed_pcie=telemetry["continuous_bytes_crossed_pcie"],
-                             worker_peak_vram=telemetry["peak_vram_bytes"],
-                             worker_peak_rss=max(telemetry["peak_rss_bytes"], telemetry["cpu_peak_rss_bytes"]))
+        profiler.record_work(
+            voxels=voxels,
+            pcie_bytes=telemetry["pcie_bytes_transferred"],
+            affinity_bytes_in_vram=telemetry["affinity_bytes_in_vram"],
+            dense_affinity_bytes_crossed_pcie=telemetry["dense_affinity_bytes_crossed_pcie"],
+            seam_affinity_payload_bytes=telemetry["seam_affinity_payload_bytes"],
+            seam_affinity_pcie_bytes=telemetry["seam_affinity_pcie_bytes"],
+            continuous_bytes_crossed_pcie=telemetry["continuous_bytes_crossed_pcie"],
+            worker_peak_vram=telemetry["peak_vram_bytes"],
+            worker_peak_rss=max(telemetry["peak_rss_bytes"], telemetry["cpu_peak_rss_bytes"]),
+        )
         if remote:
-            profiler.record_remote_stage("inference_postproc", lane="gpu", start_utc_s=telemetry["gpu_started_utc_s"],
-                                         duration_s=telemetry["gpu_seconds"], peak_rss_bytes=telemetry["peak_rss_bytes"],
-                                         peak_vram_bytes=telemetry["peak_vram_bytes"])
-            profiler.record_remote_stage("cpu_checkpoint", lane="cpu", start_utc_s=telemetry["cpu_started_utc_s"],
-                                         duration_s=telemetry["cpu_seconds"], peak_rss_bytes=telemetry["cpu_peak_rss_bytes"])
+            profiler.record_remote_stage(
+                "inference_postproc",
+                lane="gpu",
+                start_utc_s=telemetry["gpu_started_utc_s"],
+                duration_s=telemetry["gpu_seconds"],
+                peak_rss_bytes=telemetry["peak_rss_bytes"],
+                peak_vram_bytes=telemetry["peak_vram_bytes"],
+            )
+            profiler.record_remote_stage(
+                "cpu_checkpoint",
+                lane="cpu",
+                start_utc_s=telemetry["cpu_started_utc_s"],
+                duration_s=telemetry["cpu_seconds"],
+                peak_rss_bytes=telemetry["cpu_peak_rss_bytes"],
+            )
         _LOG.info(dumps(telemetry, sort_keys=True))
 
-    def _local(self, source: VolumeStore, pending: Iterable[Chunk], cpu: CPUAgglomActor,
-               profiler: StageProfiler, slice_defect_flags: NDArray[np.bool_] | None) -> None:
+    def _local(
+        self,
+        source: VolumeStore,
+        pending: Iterable[Chunk],
+        cpu: CPUAgglomActor,
+        profiler: StageProfiler,
+        slice_defect_flags: NDArray[np.bool_] | None,
+    ) -> None:
         gpu = GPUStageActor(*self._gpu_args())
         if self.config.io.use_gds and gpu.device_reads:
-            source = KvikIOStore.open(source.path, io=self.config.io, cuda_device_index=gpu.cuda_device_index)
+            source = KvikIOStore.open(
+                source.path, io=self.config.io, cuda_device_index=gpu.cuda_device_index
+            )
         futures: set[Future[tuple[dict[str, Any], int]]] = set()
 
         def persist(work: _GPUWork) -> tuple[dict[str, Any], int]:
             with profiler.stage("cpu_checkpoint"):
                 return cpu.persist(work)
 
-        with self._prefetch(source, pending) as tiles, ThreadPoolExecutor(
-            max_workers=self.config.hardware.num_cpu_workers, thread_name_prefix="em-cpu",
-        ) as pool:
+        with (
+            self._prefetch(source, pending) as tiles,
+            ThreadPoolExecutor(
+                max_workers=self.config.hardware.num_cpu_workers,
+                thread_name_prefix="em-cpu",
+            ) as pool,
+        ):
+
             def drain() -> None:
                 done, _ = wait(futures, return_when=FIRST_COMPLETED)
                 for task in done:
@@ -509,21 +687,35 @@ class HybridPipelineRunner:
             while futures:
                 drain()
 
-    def _ray(self, ray: Any, source: VolumeStore, pending: Iterable[Chunk], checkpoint_dir: Path,
-             profiler: StageProfiler, slice_defect_flags: NDArray[np.bool_] | None) -> None:
+    def _ray(
+        self,
+        ray: Any,
+        source: VolumeStore,
+        pending: Iterable[Chunk],
+        checkpoint_dir: Path,
+        profiler: StageProfiler,
+        slice_defect_flags: NDArray[np.bool_] | None,
+    ) -> None:
         cfg = self.config.hardware
         if cfg.device == "cpu" or cfg.num_gpu_workers < 1:
-            raise ValueError("Ray requires CUDA and at least one configured GPU worker; choose local for CPU")
+            raise ValueError(
+                "Ray requires CUDA and at least one configured GPU worker; choose local for CPU"
+            )
         resources = ray.cluster_resources()
         if resources.get("GPU", 0) < cfg.num_gpu_workers:
-            raise RuntimeError("Ray has fewer GPUs than requested; start CUDA workers or lower num_gpu_workers")
+            raise RuntimeError(
+                "Ray has fewer GPUs than requested; start CUDA workers or lower num_gpu_workers"
+            )
         remote_gpu = ray.remote(num_gpus=1, num_cpus=0)(GPUStageActor)
         remote_cpu = ray.remote(num_cpus=1)(CPUAgglomActor)
         args = self._gpu_args()
         # Explicit CUDA prevents a misconfigured worker silently running on CPU.
         args = (args[0].model_copy(update={"device": "cuda"}), *args[1:])
         gpus = deque(remote_gpu.remote(*args) for _ in range(cfg.num_gpu_workers))
-        cpus = deque(remote_cpu.remote(checkpoint_dir) for _ in range(min(cfg.num_cpu_workers, int(resources["CPU"]))))
+        cpus = deque(
+            remote_cpu.remote(checkpoint_dir)
+            for _ in range(min(cfg.num_cpu_workers, int(resources["CPU"])))
+        )
         futures: list[Any] = []
 
         # Both I/O paths share the same bounded number of in-flight chunks.
@@ -546,7 +738,11 @@ class HybridPipelineRunner:
             if self.config.io.use_gds:
                 # Device buffers are read on the owning actor, not serialized by Ray.
                 for chunk in pending:
-                    enqueue(gpus[0].read_and_process.remote(source.path, chunk, self.config.io, defect_ref))
+                    enqueue(
+                        gpus[0].read_and_process.remote(
+                            source.path, chunk, self.config.io, defect_ref
+                        )
+                    )
                 while futures:
                     drain()
             else:
@@ -559,13 +755,26 @@ class HybridPipelineRunner:
             for actor in (*gpus, *cpus):
                 ray.kill(actor)
 
-    def run(self, source: VolumeStore | str | Path, output: str | Path, checkpoints: ChunkCheckpointStore,
-            release: PipelineRelease, *, shard_index: int | None = None, shard_count: int | None = None,
-            finalize: bool = False, export_geometry: bool = True, chunks_only: bool = False) -> PipelineRunResult:
+    def run(
+        self,
+        source: VolumeStore | str | Path,
+        output: str | Path,
+        checkpoints: ChunkCheckpointStore,
+        release: PipelineRelease,
+        *,
+        shard_index: int | None = None,
+        shard_count: int | None = None,
+        finalize: bool = False,
+        export_geometry: bool = True,
+        chunks_only: bool = False,
+    ) -> PipelineRunResult:
         cfg = self.config
         if not isinstance(source, VolumeStore):
             source = VolumeStore.open(source)
-        if (source.resolution_nm, source.voxel_offset) != (cfg.anisotropy.voxel_resolution_nm, cfg.anisotropy.voxel_offset):
+        if (source.resolution_nm, source.voxel_offset) != (
+            cfg.anisotropy.voxel_resolution_nm,
+            cfg.anisotropy.voxel_offset,
+        ):
             raise ValueError("input store and pipeline anisotropy frames differ")
         if self.model_revision is None:
             raise ValueError("provide a stable model_revision for checkpoint provenance")
@@ -584,14 +793,27 @@ class HybridPipelineRunner:
         elif shard_index is not None or shard_count is not None:
             raise ValueError("shard index and count are only for k8s_indexed inference")
         all_chunks = list(source.iter_chunk_grid(cfg.io.chunk_shape))
-        selected = all_chunks if shard_index is None else list(partition_chunks(all_chunks, shard_index, cast(int, shard_count)))
+        selected = (
+            all_chunks
+            if shard_index is None
+            else list(partition_chunks(all_chunks, shard_index, cast(int, shard_count)))
+        )
         dest = Path(output).resolve()
         if shard_index is not None:
             dest /= f"shard-{shard_index:06d}-of-{shard_count:06d}"
-        checkpoints.bind({"checkpoint_schema": 4, "source": str(source.path), "shape": source.array_shape, "dtype": source.dtype.name,
-                          "config": cfg.model_dump(mode="json", exclude={"hardware"}),
-                          "architecture": asdict(self.architecture), "model_revision": self.model_revision,
-                          "release": asdict(release)}, shard_count=(shard_count or 0) if not finalize else None)
+        checkpoints.bind(
+            {
+                "checkpoint_schema": 4,
+                "source": str(source.path),
+                "shape": source.array_shape,
+                "dtype": source.dtype.name,
+                "config": cfg.model_dump(mode="json", exclude={"hardware"}),
+                "architecture": asdict(self.architecture),
+                "model_revision": self.model_revision,
+                "release": asdict(release),
+            },
+            shard_count=(shard_count or 0) if not finalize else None,
+        )
         cpu = CPUAgglomActor(checkpoints.path)
         ray = None
         owns_ray = False
@@ -607,7 +829,9 @@ class HybridPipelineRunner:
                     ray = import_module("ray")
                 except (ImportError, OSError) as exc:
                     if not self.ray_local_fallback:
-                        raise RuntimeError("Ray is unavailable; install em-recon[ray] or run --orchestrator local") from exc
+                        raise RuntimeError(
+                            "Ray is unavailable; install em-recon[ray] or run --orchestrator local"
+                        ) from exc
                     _LOG.warning(dumps({"stage": "setup", "fallback": "local", "reason": str(exc)}))
                 if ray is not None and not ray.is_initialized():
                     ray.init(address=environ.get("RAY_ADDRESS"))
@@ -615,33 +839,59 @@ class HybridPipelineRunner:
                 if ray is not None and ray.cluster_resources().get("CPU", 0) < 1:
                     if owns_ray:
                         ray.shutdown()
-                    raise RuntimeError("Ray requires at least one worker CPU for checkpointing and agglomeration")
+                    raise RuntimeError(
+                        "Ray requires at least one worker CPU for checkpointing and agglomeration"
+                    )
             try:
                 if pending:
                     slice_defect_flags = None
-                    if not continuous and (len(source.array_shape) == 3 or source.array_shape[0] == 1):
+                    if not continuous and (
+                        len(source.array_shape) == 3 or source.array_shape[0] == 1
+                    ):
                         with profiler.stage("slice_defects"):
-                            slice_defect_flags = self._load_or_compute_slice_defects(source, checkpoints.path)
+                            slice_defect_flags = self._load_or_compute_slice_defects(
+                                source, checkpoints.path
+                            )
                     if ray is None:
                         self._local(source, pending, cpu, profiler, slice_defect_flags)
                     else:
-                        self._ray(ray, source, pending, checkpoints.path, profiler, slice_defect_flags)
+                        self._ray(
+                            ray, source, pending, checkpoints.path, profiler, slice_defect_flags
+                        )
                 if not chunks_only:
                     output_kind: OutputKind = "global" if shard_index is None else "shard"
-                    manifest = self._publish(ray, cpu, selected, source.shape, dest, release,
-                                             export_geometry and shard_index is None and not continuous,
-                                             profiler, output_kind=output_kind, shard_index=shard_index,
-                                             shard_count=checkpoints.shard_count(), continuous=continuous)
+                    manifest = self._publish(
+                        ray,
+                        cpu,
+                        selected,
+                        source.shape,
+                        dest,
+                        release,
+                        export_geometry and shard_index is None and not continuous,
+                        profiler,
+                        output_kind=output_kind,
+                        shard_index=shard_index,
+                        shard_count=checkpoints.shard_count(),
+                        continuous=continuous,
+                    )
             finally:
                 if owns_ray and ray is not None:
                     ray.shutdown()
         metrics = profiler.to_json_dict()
-        metrics.update({"chunks_selected": len(selected), "chunks_processed": len(pending),
-                        "chunks_resumed": len(selected) - len(pending), "shard_index": shard_index})
+        metrics.update(
+            {
+                "chunks_selected": len(selected),
+                "chunks_processed": len(pending),
+                "chunks_resumed": len(selected) - len(pending),
+                "shard_index": shard_index,
+            }
+        )
         _LOG.info(dumps({"stage": "pipeline", **metrics}, sort_keys=True))
         return PipelineRunResult(dest, manifest, metrics)
 
-    def _load_or_compute_slice_defects(self, source: VolumeStore, checkpoint_dir: Path) -> NDArray[np.bool_]:
+    def _load_or_compute_slice_defects(
+        self, source: VolumeStore, checkpoint_dir: Path
+    ) -> NDArray[np.bool_]:
         identity = blake3((checkpoint_dir / "pipeline.json").read_bytes()).hexdigest()
         cache_path = checkpoint_dir / "slice-defects.json"
         lock_path = checkpoint_dir / "slice-defects.lock"
@@ -651,18 +901,32 @@ class HybridPipelineRunner:
             flock(lock_file.fileno(), LOCK_EX)
             if cache_path.exists():
                 cached = loads(cache_path.read_text())
-                if cached.get("pipeline_identity") == identity and cached.get("shape") == list(source.shape):
+                if cached.get("pipeline_identity") == identity and cached.get("shape") == list(
+                    source.shape
+                ):
                     return np.asarray(cached["flags"], dtype=np.bool_)
-            host_source = VolumeStore.open(source.path) if isinstance(source, KvikIOStore) else source
+            host_source = (
+                VolumeStore.open(source.path) if isinstance(source, KvikIOStore) else source
+            )
             scale = _intensity_scale(source.dtype)
             flags = compute_slice_defect_flags(
-                host_source, self.config.io.chunk_shape, 96 * scale, 250 * scale, scale,
+                host_source,
+                self.config.io.chunk_shape,
+                96 * scale,
+                250 * scale,
+                scale,
             )
             payload = dumps(
-                {"pipeline_identity": identity, "shape": list(source.shape), "flags": flags.tolist()},
+                {
+                    "pipeline_identity": identity,
+                    "shape": list(source.shape),
+                    "flags": flags.tolist(),
+                },
                 sort_keys=True,
             ).encode()
-            with NamedTemporaryFile(dir=checkpoint_dir, prefix=".slice-defects.", delete=False) as handle:
+            with NamedTemporaryFile(
+                dir=checkpoint_dir, prefix=".slice-defects.", delete=False
+            ) as handle:
                 tmp_path = Path(handle.name)
                 handle.write(payload)
                 handle.flush()
@@ -670,13 +934,32 @@ class HybridPipelineRunner:
             replace(tmp_path, cache_path)
             return flags
 
-    def _publish(self, ray: Any, cpu: CPUAgglomActor, chunks: list[Chunk], shape: Index3, output: Path,
-                 release: PipelineRelease, geometry: bool, profiler: StageProfiler, *, output_kind: OutputKind,
-                 shard_index: int | None, shard_count: int | None, continuous: bool) -> ReleaseManifest:
+    def _publish(
+        self,
+        ray: Any,
+        cpu: CPUAgglomActor,
+        chunks: list[Chunk],
+        shape: Index3,
+        output: Path,
+        release: PipelineRelease,
+        geometry: bool,
+        profiler: StageProfiler,
+        *,
+        output_kind: OutputKind,
+        shard_index: int | None,
+        shard_count: int | None,
+        continuous: bool,
+    ) -> ReleaseManifest:
         identity = blake3((cpu.checkpoint.path / "pipeline.json").read_bytes()).hexdigest()
-        expected = {"checkpoint": str(cpu.checkpoint.path), "pipeline_identity": identity,
-                    "release": asdict(release), "geometry": geometry,
-                    "output_kind": output_kind, "shard_index": shard_index, "shard_count": shard_count}
+        expected = {
+            "checkpoint": str(cpu.checkpoint.path),
+            "pipeline_identity": identity,
+            "release": asdict(release),
+            "geometry": geometry,
+            "output_kind": output_kind,
+            "shard_index": shard_index,
+            "shard_count": shard_count,
+        }
         product = "continuous" if continuous else "segmentation"
         if output.exists():
             receipt = loads((output / "run.json").read_text())
@@ -684,7 +967,9 @@ class HybridPipelineRunner:
                 raise ValueError(f"cannot publish a global release into shard output {output}")
             if receipt != expected:
                 raise ValueError(f"refusing to overwrite an unrelated output at {output}")
-            manifest = ReleaseManifest.model_validate_json((output / "release-manifest.json").read_text())
+            manifest = ReleaseManifest.model_validate_json(
+                (output / "release-manifest.json").read_text()
+            )
             volume = output / product
             if not volume.is_dir() or volume.is_symlink():
                 raise ValueError(f"published product directory is missing or invalid: {volume}")
@@ -699,15 +984,23 @@ class HybridPipelineRunner:
             working.mkdir()
             with profiler.stage("cpu_agglomeration"):
                 if continuous:
-                    internal = cpu.assemble_continuous(chunks, shape, self.config, volume, release,
-                                                       self.architecture.organelle_channels,
-                                                       is_complete_global=output_kind == "global")
+                    internal = cpu.assemble_continuous(
+                        chunks,
+                        shape,
+                        self.config,
+                        volume,
+                        release,
+                        self.architecture.organelle_channels,
+                        is_complete_global=output_kind == "global",
+                    )
                 elif ray is None:
                     internal = cpu.agglomerate(chunks, shape, self.config, volume, release)
                 else:
                     actor = ray.remote(num_cpus=1)(CPUAgglomActor).remote(cpu.checkpoint.path)
                     try:
-                        internal = ray.get(actor.agglomerate.remote(chunks, shape, self.config, volume, release))
+                        internal = ray.get(
+                            actor.agglomerate.remote(chunks, shape, self.config, volume, release)
+                        )
                     finally:
                         ray.kill(actor)
             if geometry:
@@ -732,15 +1025,21 @@ def load_torch_predictor(path: Path, architecture: ResidualUNet3D) -> Any:
     try:
         torch = import_module("torch")
     except ImportError as exc:
-        raise RuntimeError("trained model inference requires PyTorch; install a compatible CPU or CUDA wheel") from exc
+        raise RuntimeError(
+            "trained model inference requires PyTorch; install a compatible CPU or CUDA wheel"
+        ) from exc
     model = build_torch_residual_unet3d(architecture)
     model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
     return model
 
 
-def benchmark_pipeline(config: PipelineConfig, source: VolumeStore | str | Path | None = None, *,
-                       directory: str | Path | None = None,
-                       predictor_factory: PredictorFactory | None = None) -> dict[str, Any]:
+def benchmark_pipeline(
+    config: PipelineConfig,
+    source: VolumeStore | str | Path | None = None,
+    *,
+    directory: str | Path | None = None,
+    predictor_factory: PredictorFactory | None = None,
+) -> dict[str, Any]:
     """Benchmark inference, compact export, checkpoint I/O and stitching."""
     with TemporaryDirectory(dir=directory, prefix="em-benchmark-") as temporary:
         root = Path(temporary)
@@ -749,17 +1048,31 @@ def benchmark_pipeline(config: PipelineConfig, source: VolumeStore | str | Path 
         config = config.model_copy(update={"hardware": hardware})
         if source is None:
             shape = (24, 64, 64)
-            source = VolumeStore.create(root / "input", shape, np.uint8,
-                                        resolution_nm=config.anisotropy.voxel_resolution_nm,
-                                        voxel_offset=config.anisotropy.voxel_offset, io=config.io)
+            source = VolumeStore.create(
+                root / "input",
+                shape,
+                np.uint8,
+                resolution_nm=config.anisotropy.voxel_resolution_nm,
+                voxel_offset=config.anisotropy.voxel_offset,
+                io=config.io,
+            )
             z, y, x = np.indices(shape, sparse=True)
-            raw = (96 + 64 * (((y - 32)**2 + (3 * (z - 12))**2) < 225) + x % 4).astype(np.uint8)
+            raw = (96 + 64 * (((y - 32) ** 2 + (3 * (z - 12)) ** 2) < 225) + x % 4).astype(np.uint8)
             source.write_region((0, 0, 0), raw)
-        architecture = ResidualUNet3D(mode=config.segmentation.mode, organelle_channels=config.segmentation.organelle_channels)
+        architecture = ResidualUNet3D(
+            mode=config.segmentation.mode, organelle_channels=config.segmentation.organelle_channels
+        )
         factory = predictor_factory or (lambda: AnalyticalEMPredictor(architecture))
-        runner = HybridPipelineRunner(config, predictor_factory=factory, architecture=architecture, model_revision="benchmark")
-        result = runner.run(source, root / "output", ChunkCheckpointStore(root / "checkpoints"),
-                            PipelineRelease("benchmark", "reference-v1", "CC0-1.0"), export_geometry=False)
+        runner = HybridPipelineRunner(
+            config, predictor_factory=factory, architecture=architecture, model_revision="benchmark"
+        )
+        result = runner.run(
+            source,
+            root / "output",
+            ChunkCheckpointStore(root / "checkpoints"),
+            PipelineRelease("benchmark", "reference-v1", "CC0-1.0"),
+            export_geometry=False,
+        )
         if result.telemetry["dense_affinity_bytes_crossed_pcie"] != 0:
             raise AssertionError("dense affinities crossed PCIe")
         return result.telemetry

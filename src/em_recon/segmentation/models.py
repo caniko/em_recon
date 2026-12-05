@@ -98,7 +98,8 @@ def build_torch_residual_unet3d(config: ResidualUNet3D) -> Any:
             super().__init__()
             self.convs = nn.Sequential(
                 nn.Conv3d(inputs, width, 3, padding=1, bias=False),
-                nn.GroupNorm(1, width), nn.SiLU(),
+                nn.GroupNorm(1, width),
+                nn.SiLU(),
                 nn.Conv3d(width, width, 3, padding=1, bias=False),
                 nn.GroupNorm(1, width),
             )
@@ -128,7 +129,9 @@ def build_torch_residual_unet3d(config: ResidualUNet3D) -> Any:
                 x = pool(x)
             x = self.encoder[-1](x)
             for block, skip in zip(self.decoder, reversed(skips)):
-                x = nn.functional.interpolate(x, size=skip.shape[-3:], mode="trilinear", align_corners=False)
+                x = nn.functional.interpolate(
+                    x, size=skip.shape[-3:], mode="trilinear", align_corners=False
+                )
                 x = block(torch.cat((x, skip), dim=1))
             x = self.head(x)
             return x.sigmoid() if config.mode == "neurite_aff_lsd" else x

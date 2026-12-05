@@ -36,10 +36,20 @@ class TeasarParams:
     max_paths: int | None = 300
 
     def __post_init__(self) -> None:
-        if (min(self.scale, self.const, self.pdrf_scale, self.soma_detection_threshold,
-                self.soma_invalidation_scale, self.soma_invalidation_const) < 0
-                or self.soma_acceptance_threshold < self.soma_detection_threshold
-                or self.pdrf_exponent <= 0 or (self.max_paths is not None and self.max_paths <= 0)):
+        if (
+            min(
+                self.scale,
+                self.const,
+                self.pdrf_scale,
+                self.soma_detection_threshold,
+                self.soma_invalidation_scale,
+                self.soma_invalidation_const,
+            )
+            < 0
+            or self.soma_acceptance_threshold < self.soma_detection_threshold
+            or self.pdrf_exponent <= 0
+            or (self.max_paths is not None and self.max_paths <= 0)
+        ):
             raise ValueError("invalid TEASAR parameters")
 
 
@@ -93,7 +103,9 @@ def _forest(neighbors: list[list[tuple[int, int]]]) -> tuple[list[tuple[int, int
     return traversal, components
 
 
-def _result(label: int, vertices: Vertices, edges: Edges, radii: Vertices, backend: str) -> SkeletonResult:
+def _result(
+    label: int, vertices: Vertices, edges: Edges, radii: Vertices, backend: str
+) -> SkeletonResult:
     neighbors = _adjacency(len(vertices), edges)
     _, components = _forest(neighbors)
     lengths = np.linalg.norm(vertices[edges[:, 1]] - vertices[edges[:, 0]], axis=1)
@@ -118,20 +130,30 @@ def _result(label: int, vertices: Vertices, edges: Edges, radii: Vertices, backe
                 cable += step
                 chords += chord
     metrics = SkeletonMorphometrics(
-        label, float(lengths.sum()), len(vertices), len(edges), sum(len(n) > 2 for n in neighbors),
-        sum(len(n) == 1 for n in neighbors), max(1.0, cable / chords) if chords else 1.0,
-        float(radii.mean()) if len(radii) else 0.0, components,
+        label,
+        float(lengths.sum()),
+        len(vertices),
+        len(edges),
+        sum(len(n) > 2 for n in neighbors),
+        sum(len(n) == 1 for n in neighbors),
+        max(1.0, cable / chords) if chords else 1.0,
+        float(radii.mean()) if len(radii) else 0.0,
+        components,
     )
     return SkeletonResult(label, vertices, edges, radii, metrics, backend)
 
 
 def _edt(mask: NDArray[np.bool_], resolution: Length3) -> Vertices:
-    field: Vertices = ndimage.distance_transform_edt(np.pad(mask, 1), sampling=resolution)[1:-1, 1:-1, 1:-1]
+    field: Vertices = ndimage.distance_transform_edt(np.pad(mask, 1), sampling=resolution)[
+        1:-1, 1:-1, 1:-1
+    ]
     return field
 
 
 def _teasar(
-    mask: NDArray[np.bool_], resolution: Length3, params: TeasarParams,
+    mask: NDArray[np.bool_],
+    resolution: Length3,
+    params: TeasarParams,
 ) -> tuple[Vertices, Edges, Vertices]:
     distance = _edt(mask, resolution)
     if distance.max() > params.soma_detection_threshold:
@@ -161,7 +183,9 @@ def _teasar(
     root = peak if soma else int(np.argmax(dijkstra(geo, directed=False, indices=peak)))
     distance_from_root = dijkstra(geo, directed=False, indices=root)
     penalty = params.pdrf_scale * (1 - radius / radius[peak]) ** params.pdrf_exponent
-    weighted = coo_matrix((cost * (1 + (penalty[row] + penalty[col]) / 2), (row, col)), shape=(n, n)).tocsr()
+    weighted = coo_matrix(
+        (cost * (1 + (penalty[row] + penalty[col]) / 2), (row, col)), shape=(n, n)
+    ).tocsr()
     _, parent = dijkstra(weighted, directed=False, indices=root, return_predecessors=True)
     # Descending physical geodesic distance; a stable sort preserves voxel tie order.
     candidates = np.argsort(-distance_from_root, kind="stable")
@@ -169,7 +193,9 @@ def _teasar(
     active = np.ones(n, dtype=bool)
     active[root] = False
     if soma:
-        invalidation = radius[root] * params.soma_invalidation_scale + params.soma_invalidation_const
+        invalidation = (
+            radius[root] * params.soma_invalidation_scale + params.soma_invalidation_const
+        )
         active[tree.query_ball_point(points[root], invalidation)] = False
     chosen = [root]
     mapped = np.full(n, -1, dtype=np.intp)
@@ -203,8 +229,11 @@ def _origins(section: tuple[slice, ...], resolution: Length3) -> Vertices:
 
 
 def _scipy_skeletonize(
-    labels: NDArray[np.uint64], resolution: Length3, offset: Index3,
-    params: TeasarParams, dust_threshold: int,
+    labels: NDArray[np.uint64],
+    resolution: Length3,
+    offset: Index3,
+    params: TeasarParams,
+    dust_threshold: int,
 ) -> dict[int, SkeletonResult]:
     unique, ids = np.unique(labels, return_inverse=True)
     if unique[0] != 0:
@@ -229,14 +258,23 @@ def _scipy_skeletonize(
             cursor += len(points)
         if positions:
             original = int(unique[label])
-            output[original] = _result(original, np.concatenate(positions), np.concatenate(edges),
-                                       np.concatenate(radii), "scipy_teasar")
+            output[original] = _result(
+                original,
+                np.concatenate(positions),
+                np.concatenate(edges),
+                np.concatenate(radii),
+                "scipy_teasar",
+            )
     return output
 
 
 def skeletonize_labels(
-    labels: NDArray[np.uint64], resolution_nm: Length3, *, voxel_offset: Index3 = (0, 0, 0),
-    dust_threshold: int = 0, teasar_params: TeasarParams | None = None,
+    labels: NDArray[np.uint64],
+    resolution_nm: Length3,
+    *,
+    voxel_offset: Index3 = (0, 0, 0),
+    dust_threshold: int = 0,
+    teasar_params: TeasarParams | None = None,
     backend: Literal["auto", "kimimaro", "scipy"] = "auto",
 ) -> dict[int, SkeletonResult]:
     if dust_threshold < 0 or min(resolution_nm) <= 0 or labels.ndim != 3:
@@ -253,16 +291,31 @@ def skeletonize_labels(
                 raise
     if kimimaro is None:
         return _scipy_skeletonize(labels, resolution_nm, voxel_offset, params, dust_threshold)
-    native = kimimaro.skeletonize(labels, anisotropy=resolution_nm, dust_threshold=dust_threshold,
-                                teasar_params=asdict(params), progress=False, fix_borders=False, parallel=1)
+    native = kimimaro.skeletonize(
+        labels,
+        anisotropy=resolution_nm,
+        dust_threshold=dust_threshold,
+        teasar_params=asdict(params),
+        progress=False,
+        fix_borders=False,
+        parallel=1,
+    )
     shift = (np.asarray(voxel_offset) + 0.5) * resolution_nm
-    return {int(label): _result(int(label), (np.asarray(skel.vertices, dtype=np.float64) + shift)[:, ::-1],
-                               np.asarray(skel.edges, dtype=np.uint32).reshape(-1, 2),
-                               np.asarray(skel.radii, dtype=np.float64), "kimimaro")
-            for label, skel in sorted(native.items())}
+    return {
+        int(label): _result(
+            int(label),
+            (np.asarray(skel.vertices, dtype=np.float64) + shift)[:, ::-1],
+            np.asarray(skel.edges, dtype=np.uint32).reshape(-1, 2),
+            np.asarray(skel.radii, dtype=np.float64),
+            "kimimaro",
+        )
+        for label, skel in sorted(native.items())
+    }
 
 
-def export_swc(skel: SkeletonResult, path: str | Path, *, units: Literal["um", "nm"] = "um") -> None:
+def export_swc(
+    skel: SkeletonResult, path: str | Path, *, units: Literal["um", "nm"] = "um"
+) -> None:
     traversal, count = _forest(_adjacency(len(skel.vertices_nm), skel.edges))
     if len(skel.edges) != len(traversal) - count:
         raise ValueError("SWC cannot represent cycles")
@@ -273,9 +326,14 @@ def export_swc(skel: SkeletonResult, path: str | Path, *, units: Literal["um", "
         for node, parent in traversal:
             x, y, z = skel.vertices_nm[node] / divisor
             radius = skel.radii_nm[node] / divisor
-            target.write(f"{ids[node]} 0 {x:.17g} {y:.17g} {z:.17g} {radius:.17g} {ids.get(parent, -1)}\n")
+            target.write(
+                f"{ids[node]} 0 {x:.17g} {y:.17g} {z:.17g} {radius:.17g} {ids.get(parent, -1)}\n"
+            )
 
 
 def export_precomputed_skeleton_bytes(skel: SkeletonResult) -> bytes:
-    return (struct.pack("<II", len(skel.vertices_nm), len(skel.edges))
-            + skel.vertices_nm.astype("<f4").tobytes() + skel.edges.astype("<u4", copy=False).tobytes())
+    return (
+        struct.pack("<II", len(skel.vertices_nm), len(skel.edges))
+        + skel.vertices_nm.astype("<f4").tobytes()
+        + skel.edges.astype("<u4", copy=False).tobytes()
+    )

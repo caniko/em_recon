@@ -20,7 +20,9 @@ SolverName = Literal["mutex_watershed", "rag_hierarchical"]
 Edge = tuple[int, int, float, float]  # endpoints, affinity, contact area (nm²)
 LabelMap = dict[Index3, dict[int, int]]
 _FACE_PAIRS: tuple[tuple[FaceName, FaceName], ...] = (
-    ("z_max", "z_min"), ("y_max", "y_min"), ("x_max", "x_min"),
+    ("z_max", "z_min"),
+    ("y_max", "y_min"),
+    ("x_max", "x_min"),
 )
 
 
@@ -116,7 +118,8 @@ class AgglomerationSolver:
         mutex_t = float(np.float32(self.mutex_threshold))
         events = sorted(
             (-(1 - w if w < mutex_t else w), w >= mutex_t, -area, a, b)
-            for a, b, w, area in edges if w < mutex_t or w >= merge_t
+            for a, b, w, area in edges
+            if w < mutex_t or w >= merge_t
         )
         try:
             native = import_module("affogato.segmentation")
@@ -131,7 +134,8 @@ class AgglomerationSolver:
                 groups[attractive].append((a, b))
                 ranks[attractive].append(len(events) - index)
             result: list[int] = native.compute_mws_clustering(
-                size, *(np.array(groups[k], dtype=np.uint64).reshape(-1, 2) for k in (True, False)),
+                size,
+                *(np.array(groups[k], dtype=np.uint64).reshape(-1, 2) for k in (True, False)),
                 *(np.array(ranks[k], dtype=np.float32) for k in (True, False)),
             ).tolist()
             return result
@@ -217,13 +221,21 @@ def _stats(face: SeamFace, score: str, reverse: bool) -> dict[tuple[int, int], f
     if not face.cross_boundary:
         return {}
     values = face.mean_affinity if score == "mean" else face.quantile_affinity
-    return {(int(b), int(a)) if reverse else (int(a), int(b)): float(value)
-            for (a, b), value in zip(face.label_pairs, values, strict=True) if a and b}
+    return {
+        (int(b), int(a)) if reverse else (int(a), int(b)): float(value)
+        for (a, b), value in zip(face.label_pairs, values, strict=True)
+        if a and b
+    }
 
 
 def _seam_edges(
-    low: SeamFace, high: SeamFace, left: dict[int, int], right: dict[int, int],
-    solver: AgglomerationSolver, quantile: float, voxel_area: float,
+    low: SeamFace,
+    high: SeamFace,
+    left: dict[int, int],
+    right: dict[int, int],
+    solver: AgglomerationSolver,
+    quantile: float,
+    voxel_area: float,
 ) -> Iterable[Edge]:
     if low.labels.shape != high.labels.shape:
         raise ValueError("opposite seam faces must have the same shape")
@@ -232,15 +244,21 @@ def _seam_edges(
     order = np.argsort(keys, kind="stable")
     unique, starts, counts = np.unique(keys[order], return_index=True, return_counts=True)
     # Compact payload is in the order of the lower chunk's foreground face.
-    samples = None if low.outgoing_samples is None else low.outgoing_samples[mask[low.labels != 0]][order]
+    samples = (
+        None if low.outgoing_samples is None else low.outgoing_samples[mask[low.labels != 0]][order]
+    )
     exact = {} if samples is not None else _stats(high, solver.edge_score, True)
     if samples is None:
         exact = _stats(low, solver.edge_score, False) | exact
     for key, start, count in zip(unique.tolist(), starts.tolist(), counts.tolist(), strict=True):
         a, b = key >> 32, key & 0xFFFFFFFF
         if samples is not None:
-            values = samples[start:start + count]
-            score = float(values.mean(dtype=np.float64) if solver.edge_score == "mean" else np.quantile(values, quantile))
+            values = samples[start : start + count]
+            score = float(
+                values.mean(dtype=np.float64)
+                if solver.edge_score == "mean"
+                else np.quantile(values, quantile)
+            )
         elif (a, b) in exact:
             score = exact[a, b]
         else:
@@ -249,8 +267,10 @@ def _seam_edges(
 
 
 def _plan(
-    chunks: Iterable[LocalChunk], solver: AgglomerationSolver,
-    resolution_nm: Length3, volume_shape: Index3 | None,
+    chunks: Iterable[LocalChunk],
+    solver: AgglomerationSolver,
+    resolution_nm: Length3,
+    volume_shape: Index3 | None,
 ) -> tuple[list[LocalChunk], LabelMap, Index3, int, int]:
     ordered = sorted(chunks, key=lambda c: c.chunk_origin_zyx)
     by_origin: dict[Index3, LocalChunk] = {}
@@ -259,16 +279,22 @@ def _plan(
     for chunk in ordered:
         origin, packet = chunk.chunk_origin_zyx, chunk.seam_packet
         shape = packet.chunk_shape_zyx
-        if (origin != packet.chunk_origin_zyx or min(origin) < 0 or min(shape) <= 0
-                or origin in by_origin):
+        if (
+            origin != packet.chunk_origin_zyx
+            or min(origin) < 0
+            or min(shape) <= 0
+            or origin in by_origin
+        ):
             raise ValueError(f"invalid or duplicate chunk at {origin}")
         by_origin[origin] = chunk
         ids = _unique_labels(chunk)
         foreground = ids[ids != 0].tolist()
         nodes[origin] = dict(zip(foreground, range(count, count + len(foreground)), strict=True))
         count += len(foreground)
-    z, y, x = (max((o[i] + c.seam_packet.chunk_shape_zyx[i] for o, c in by_origin.items()), default=0)
-               for i in range(3))
+    z, y, x = (
+        max((o[i] + c.seam_packet.chunk_shape_zyx[i] for o, c in by_origin.items()), default=0)
+        for i in range(3)
+    )
     shape = volume_shape if volume_shape is not None else (z, y, x)
     if any(n > limit for n, limit in zip((z, y, x), shape, strict=True)):
         raise ValueError("chunks exceed the output volume")
@@ -276,14 +302,24 @@ def _plan(
     for origin, chunk in by_origin.items():
         packet = chunk.seam_packet
         for axis, (pos, neg) in enumerate(_FACE_PAIRS):
-            i, j, k = (o + (packet.chunk_shape_zyx[d] if d == axis else 0)
-                       for d, o in enumerate(origin))
+            i, j, k = (
+                o + (packet.chunk_shape_zyx[d] if d == axis else 0) for d, o in enumerate(origin)
+            )
             neighbor = by_origin.get((i, j, k))
             if neighbor is not None:
                 remote = neighbor.seam_packet
                 area = prod(s for d, s in enumerate(resolution_nm) if d != axis)
-                edges.extend(_seam_edges(packet.faces[pos], remote.faces[neg], nodes[origin],
-                                         nodes[i, j, k], solver, remote.quantile, area))
+                edges.extend(
+                    _seam_edges(
+                        packet.faces[pos],
+                        remote.faces[neg],
+                        nodes[origin],
+                        nodes[i, j, k],
+                        solver,
+                        remote.quantile,
+                        area,
+                    )
+                )
     roots = solver.solve(count, edges)
     ids_by_root: dict[int, int] = {}
     for mapping in nodes.values():
@@ -299,8 +335,11 @@ def _relabel(labels: LabelArray, mapping: dict[int, int]) -> NDArray[np.uint64]:
 
 
 def stitch_and_relabel_chunks(
-    chunks: Iterable[ChunkLocalOutput], *, solver: AgglomerationSolver | None = None,
-    volume_shape: Index3 | None = None, resolution_nm: Length3 = (1, 1, 1),
+    chunks: Iterable[ChunkLocalOutput],
+    *,
+    solver: AgglomerationSolver | None = None,
+    volume_shape: Index3 | None = None,
+    resolution_nm: Length3 = (1, 1, 1),
 ) -> AgglomerationResult:
     solver = solver or AgglomerationSolver()
     ordered, mapping, shape, objects, merges = _plan(chunks, solver, resolution_nm, volume_shape)
@@ -308,24 +347,47 @@ def stitch_and_relabel_chunks(
     for chunk in ordered:
         origin = chunk.chunk_origin_zyx
         output[_slices(origin, chunk.seam_packet.chunk_shape_zyx)] = _relabel(
-            _read_labels(chunk), mapping[origin],
+            _read_labels(chunk),
+            mapping[origin],
         )
     return AgglomerationResult(output, mapping, objects, merges, solver.name)
 
 
 def agglomerate_to_store(
-    chunks: Iterable[LocalChunk], path: str | Path, *, resolution_nm: Length3,
-    dataset_id: str, layer_name: str, revision: str, license: str, visibility: Visibility,
-    solver: AgglomerationSolver | None = None, io: IOConfig | None = None,
-    volume_shape: Index3 | None = None, voxel_offset: Index3 = (0, 0, 0),
+    chunks: Iterable[LocalChunk],
+    path: str | Path,
+    *,
+    resolution_nm: Length3,
+    dataset_id: str,
+    layer_name: str,
+    revision: str,
+    license: str,
+    visibility: Visibility,
+    solver: AgglomerationSolver | None = None,
+    io: IOConfig | None = None,
+    volume_shape: Index3 | None = None,
+    voxel_offset: Index3 = (0, 0, 0),
 ) -> AgglomerationResult:
     solver = solver or AgglomerationSolver()
     ordered, mapping, shape, objects, merges = _plan(chunks, solver, resolution_nm, volume_shape)
-    store = VolumeStore.create(path, shape, np.uint64, resolution_nm=resolution_nm,
-                               voxel_offset=voxel_offset, io=io, layer_type="segmentation")
+    store = VolumeStore.create(
+        path,
+        shape,
+        np.uint64,
+        resolution_nm=resolution_nm,
+        voxel_offset=voxel_offset,
+        io=io,
+        layer_type="segmentation",
+    )
     for chunk in ordered:
         origin = chunk.chunk_origin_zyx
         store.write_region(origin, _relabel(_read_labels(chunk), mapping[origin]))
-    manifest = store.build_release_manifest(dataset_id=dataset_id, layer_name=layer_name,
-                                            revision=revision, license=license, visibility=visibility, io=io)
+    manifest = store.build_release_manifest(
+        dataset_id=dataset_id,
+        layer_name=layer_name,
+        revision=revision,
+        license=license,
+        visibility=visibility,
+        io=io,
+    )
     return AgglomerationResult(store, mapping, objects, merges, solver.name, manifest)

@@ -39,11 +39,20 @@ def _optional(name: str) -> ModuleType | None:
         return None
 
 
-def _base_meshes(labels: NDArray[np.uint64], spacing: Length3, offset: Index3,
-                 zmesh: ModuleType | None, shard_mask: int) -> Iterator[TriangleMesh]:
+def _base_meshes(
+    labels: NDArray[np.uint64],
+    spacing: Length3,
+    offset: Index3,
+    zmesh: ModuleType | None,
+    shard_mask: int,
+) -> Iterator[TriangleMesh]:
     if zmesh is None:
-        base = mesh_labels(labels, spacing, voxel_offset=offset,
-                           options=SurfaceNetsOptions(backend="numpy", extract_contacts=False)).meshes
+        base = mesh_labels(
+            labels,
+            spacing,
+            voxel_offset=offset,
+            options=SurfaceNetsOptions(backend="numpy", extract_contacts=False),
+        ).meshes
         for label in sorted(base, key=lambda value: (value & shard_mask, value)):
             yield base.pop(label)
         return
@@ -54,8 +63,11 @@ def _base_meshes(labels: NDArray[np.uint64], spacing: Length3, offset: Index3,
     for label in sorted(mesher.ids(), key=lambda value: (value & shard_mask, value)):
         mesh = mesher.get(label, normals=False, reduction_factor=0, voxel_centered=True)
         mesher.erase(label)
-        yield TriangleMesh(int(label), np.asarray(mesh.vertices, dtype=np.float64) + shift,
-                           np.asarray(mesh.faces, dtype=np.uint32))
+        yield TriangleMesh(
+            int(label),
+            np.asarray(mesh.vertices, dtype=np.float64) + shift,
+            np.asarray(mesh.faces, dtype=np.uint32),
+        )
 
 
 def _cluster(mesh: TriangleMesh, target: int) -> TriangleMesh | None:
@@ -67,8 +79,9 @@ def _cluster(mesh: TriangleMesh, target: int) -> TriangleMesh | None:
     best = None
     limit = len(mesh.faces)
     for bins in np.geomspace(2, max(2, np.sqrt(limit)), num=16).astype(int).tolist()[::-1]:
-        _, inverse, counts = np.unique(np.floor(v * bins + 0.5), axis=0,
-                                       return_inverse=True, return_counts=True)
+        _, inverse, counts = np.unique(
+            np.floor(v * bins + 0.5), axis=0, return_inverse=True, return_counts=True
+        )
         inverse = inverse.ravel()
         faces = inverse[mesh.faces]
         keys = np.sort(faces, axis=1)
@@ -76,9 +89,9 @@ def _cluster(mesh: TriangleMesh, target: int) -> TriangleMesh | None:
         _, idx = np.unique(keys[good], axis=0, return_index=True)
         if not 0 < len(idx) < limit:
             continue
-        points = np.column_stack([
-            np.bincount(inverse, weights=mesh.vertices_nm[:, axis]) / counts for axis in range(3)
-        ])
+        points = np.column_stack(
+            [np.bincount(inverse, weights=mesh.vertices_nm[:, axis]) / counts for axis in range(3)]
+        )
         kept = faces[good[idx]].astype(np.uint32)
         a, b, c = points[kept].transpose(1, 0, 2)
         kept = kept[np.any(np.cross(b - a, c - a), axis=1)]
@@ -97,8 +110,9 @@ def _euler(mesh: TriangleMesh) -> int:
     return len(mesh.vertices_nm) - len(np.unique(keys, axis=0)) + len(mesh.faces)
 
 
-def _levels(base: TriangleMesh, count: int, fraction: float,
-            fqmr: ModuleType | None) -> Iterator[TriangleMesh]:
+def _levels(
+    base: TriangleMesh, count: int, fraction: float, fqmr: ModuleType | None
+) -> Iterator[TriangleMesh]:
     yield base
     mesh = base
     for _ in range(1, count):
@@ -111,17 +125,22 @@ def _levels(base: TriangleMesh, count: int, fraction: float,
             simplify.setMesh(mesh.vertices_nm, mesh.faces)
             simplify.simplify_mesh(target_count=target, preserve_border=True, verbose=False)
             vertices, faces, _ = simplify.getMesh()
-            next_mesh = _compact(mesh.label_id, np.asarray(vertices, dtype=np.float64),
-                                 np.asarray(faces, dtype=np.uint32))
+            next_mesh = _compact(
+                mesh.label_id,
+                np.asarray(vertices, dtype=np.float64),
+                np.asarray(faces, dtype=np.uint32),
+            )
         else:
             clustered = _cluster(mesh, target)
             if clustered is None:
                 break
             next_mesh = clustered
-        if (not 0 < len(next_mesh.faces) < limit
-                or next_mesh.num_connected_components() != mesh.num_connected_components()
-                or _euler(next_mesh) != _euler(mesh)
-                or (mesh.validate_manifold() and not next_mesh.validate_manifold())):
+        if (
+            not 0 < len(next_mesh.faces) < limit
+            or next_mesh.num_connected_components() != mesh.num_connected_components()
+            or _euler(next_mesh) != _euler(mesh)
+            or (mesh.validate_manifold() and not next_mesh.validate_manifold())
+        ):
             break  # Neither backend may collapse or disconnect the surface.
         mesh = next_mesh
         yield mesh
@@ -140,8 +159,9 @@ def _legacy(mesh: TriangleMesh, directory: Path) -> None:
     _json(directory / f"{mesh.label_id}:0", {"fragments": [name]})
 
 
-def _draco_object(target: BinaryIO, levels: Iterable[TriangleMesh],
-                  draco: ModuleType) -> tuple[int, int, tuple[int, ...]]:
+def _draco_object(
+    target: BinaryIO, levels: Iterable[TriangleMesh], draco: ModuleType
+) -> tuple[int, int, tuple[int, ...]]:
     # Use one node per object at each LOD. All geometry lies in the same
     # octant of every coarser node, satisfying the no-cross-octant constraint.
     remaining = iter(levels)
@@ -162,7 +182,9 @@ def _draco_object(target: BinaryIO, levels: Iterable[TriangleMesh],
         a, b, c = positions[mesh.faces].astype(np.int64).transpose(1, 0, 2)
         if len(unique) != len(positions) or not np.all(np.any(np.cross(b - a, c - a), axis=1)):
             if lod == 0:
-                raise ValueError(f"Draco quantization collapses base mesh for label {mesh.label_id}")
+                raise ValueError(
+                    f"Draco quantization collapses base mesh for label {mesh.label_id}"
+                )
             break
         fragment = draco.encode(positions, mesh.faces, quantization_bits=16, compression_level=5)
         target.write(fragment)
@@ -193,30 +215,56 @@ def _shard(target: BinaryIO, entries: Iterator[tuple[int, int, int]]) -> None:
 
 
 def mesh_lod_pyramid(
-    labels: NDArray[np.uint64], output: str | Path, resolution_nm: Length3, *,
-    voxel_offset: Index3 = (0, 0, 0), num_lods: int = 3, face_fraction: float = 0.5,
-    shard_bits: int = 6, use_optional_backends: bool = True,
+    labels: NDArray[np.uint64],
+    output: str | Path,
+    resolution_nm: Length3,
+    *,
+    voxel_offset: Index3 = (0, 0, 0),
+    num_lods: int = 3,
+    face_fraction: float = 0.5,
+    shard_bits: int = 6,
+    use_optional_backends: bool = True,
 ) -> MeshLODResult:
     """Export progressively smaller meshes, stopping at the first irreducible LOD."""
     if num_lods < 1 or not 0 < face_fraction < 1 or not 1 <= shard_bits <= 16:
         raise ValueError("invalid LOD or shard parameters")
     path = Path(output)
     path.mkdir(parents=True, exist_ok=True)
-    zmesh, fqmr, draco = (_optional(name) if use_optional_backends else None
-                         for name in ("zmesh", "pyfqmr", "DracoPy"))
-    backend = "+".join(("zmesh" if zmesh else "numpy_surfacenets", "pyfqmr" if fqmr else "vertex_clustering",
-                        "dracopy_sharded" if draco else "legacy_precomputed"))
+    zmesh, fqmr, draco = (
+        _optional(name) if use_optional_backends else None
+        for name in ("zmesh", "pyfqmr", "DracoPy")
+    )
+    backend = "+".join(
+        (
+            "zmesh" if zmesh else "numpy_surfacenets",
+            "pyfqmr" if fqmr else "vertex_clustering",
+            "dracopy_sharded" if draco else "legacy_precomputed",
+        )
+    )
     counts: dict[int, tuple[int, ...]] = {}
     mask = (1 << shard_bits) - 1 if draco else 0
     base = _base_meshes(labels, resolution_nm, voxel_offset, zmesh, mask)
     sources = ["."]
     info = path / "info"
     if draco is not None:
-        _json(info, {"@type": "neuroglancer_multilod_draco", "vertex_quantization_bits": 16,
-                     "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], "lod_scale_multiplier": 1,
-                     "sharding": {"@type": "neuroglancer_uint64_sharded_v1", "hash": "identity",
-                                  "preshift_bits": 0, "minishard_bits": 0, "shard_bits": shard_bits,
-                                  "minishard_index_encoding": "raw", "data_encoding": "raw"}})
+        _json(
+            info,
+            {
+                "@type": "neuroglancer_multilod_draco",
+                "vertex_quantization_bits": 16,
+                "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                "lod_scale_multiplier": 1,
+                "sharding": {
+                    "@type": "neuroglancer_uint64_sharded_v1",
+                    "hash": "identity",
+                    "preshift_bits": 0,
+                    "minishard_bits": 0,
+                    "shard_bits": shard_bits,
+                    "minishard_index_encoding": "raw",
+                    "data_encoding": "raw",
+                },
+            },
+        )
         for shard, objects in groupby(base, key=lambda mesh: mesh.label_id & mask):
             with (path / f"{shard:0{(shard_bits + 3) // 4}x}.shard").open("wb") as target:
                 target.write(bytes(16))

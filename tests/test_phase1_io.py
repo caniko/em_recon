@@ -45,14 +45,20 @@ def settings() -> IOConfig:
     [("fibsem_isotropic", (8, 8, 8), 512, 1), ("sstem_anisotropic", (40, 4, 4), 640, 10)],
 )
 def test_config_round_trip(
-    tmp_path: Path, name: str, resolution: tuple[float, float, float], volume: float, ratio: float,
+    tmp_path: Path,
+    name: str,
+    resolution: tuple[float, float, float],
+    volume: float,
+    ratio: float,
 ) -> None:
     path = CONFIGS / f"{name}.yaml"
     config = PipelineConfig.from_yaml(path)
     assert config.anisotropy.voxel_resolution_nm == resolution
     assert config.anisotropy.voxel_volume_nm3() == volume
     assert config.anisotropy.physical_size_nm((2, 3, 4)) == (
-        2 * resolution[0], 3 * resolution[1], 4 * resolution[2],
+        2 * resolution[0],
+        3 * resolution[1],
+        4 * resolution[2],
     )
     assert config.anisotropy.anisotropy_ratio() == ratio
     out = tmp_path / "roundtrip.yaml"
@@ -74,37 +80,48 @@ def test_shard_dimensions_must_be_divisible() -> None:
         IOConfig(chunk_shape=(3, 4, 4), shard_shape=(8, 8, 8))
 
 
-@pytest.mark.parametrize(("sharded", "codec", "channels"), [
-    (True, "zstd", 0), (False, "gzip", 0), (False, "raw", 2), (True, "raw", 1),
-])
+@pytest.mark.parametrize(
+    ("sharded", "codec", "channels"),
+    [
+        (True, "zstd", 0),
+        (False, "gzip", 0),
+        (False, "raw", 2),
+        (True, "raw", 1),
+    ],
+)
 def test_zarr_ome_round_trip(tmp_path: Path, sharded: bool, codec: str, channels: int) -> None:
     root = tmp_path / "data.zarr"
     io = IOConfig.model_validate({**settings().model_dump(), "sharded": sharded, "codec": codec})
     shape = (channels, *SHAPE) if channels else SHAPE
     data = np.arange(np.prod(shape), dtype=np.uint16).reshape(shape)
-    store = VolumeStore.create(root, shape, data.dtype, resolution_nm=RESOLUTION,
-                               voxel_offset=OFFSET, io=io)
+    store = VolumeStore.create(
+        root, shape, data.dtype, resolution_nm=RESOLUTION, voxel_offset=OFFSET, io=io
+    )
     store.write_region((0, 0, 0), data)
     opened = VolumeStore.open(root)
     assert (opened.shape, opened.array_shape, opened.dtype) == (SHAPE, shape, data.dtype)
     assert opened.voxel_offset == OFFSET
     assert opened.resolution_nm == RESOLUTION
-    np.testing.assert_array_equal(opened.read_region((1, 2, 3), (3, 4, 5)), data[..., 1:4, 2:6, 3:8])
+    np.testing.assert_array_equal(
+        opened.read_region((1, 2, 3), (3, 4, 5)), data[..., 1:4, 2:6, 3:8]
+    )
     group = json.loads((root / "zarr.json").read_text())
     assert group["node_type"] == "group"
     assert group["zarr_format"] == 3
     ome = group["attributes"]["ome"]
     assert ome["version"] == "0.5"
-    image, = ome["multiscales"]
-    array_ref, = image["datasets"]
+    (image,) = ome["multiscales"]
+    (array_ref,) = image["datasets"]
     axis_names = list("czyx" if channels else "zyx")
     assert [axis["name"] for axis in image["axes"]] == axis_names
     assert [axis["unit"] for axis in image["axes"][-3:]] == ["nanometer"] * 3
     assert array_ref["coordinateTransformations"] == [
         {"type": "scale", "scale": ([1.0] if channels else []) + list(RESOLUTION)},
-        {"type": "translation", "translation": ([0.0] if channels else []) + [
-            v * d for v, d in zip(OFFSET, RESOLUTION)
-        ]},
+        {
+            "type": "translation",
+            "translation": ([0.0] if channels else [])
+            + [v * d for v, d in zip(OFFSET, RESOLUTION)],
+        },
     ]
     meta = json.loads((root / array_ref["path"] / "zarr.json").read_text())
     assert meta["dimension_names"] == axis_names
@@ -114,7 +131,7 @@ def test_zarr_ome_round_trip(tmp_path: Path, sharded: bool, codec: str, channels
     grid = meta["chunk_grid"]["configuration"]["chunk_shape"]
     if sharded:
         assert grid == prefix + list(io.shard_shape)
-        shard, = codecs
+        (shard,) = codecs
         assert shard["name"] == "sharding_indexed"
         assert shard["configuration"]["chunk_shape"] == chunk_shape
         codecs = shard["configuration"]["codecs"]
@@ -127,9 +144,15 @@ def test_zarr_ome_round_trip(tmp_path: Path, sharded: bool, codec: str, channels
 def test_precomputed_nonzero_origin_and_axis_order(tmp_path: Path, channels: int) -> None:
     root = tmp_path / "volume"
     shape = (channels, *SHAPE) if channels else SHAPE
-    store = VolumeStore.create(root, shape, np.uint64, resolution_nm=RESOLUTION,
-                               voxel_offset=OFFSET, io=IOConfig(format="precomputed",
-                               chunk_shape=(2, 3, 4)), layer_type="segmentation")
+    store = VolumeStore.create(
+        root,
+        shape,
+        np.uint64,
+        resolution_nm=RESOLUTION,
+        voxel_offset=OFFSET,
+        io=IOConfig(format="precomputed", chunk_shape=(2, 3, 4)),
+        layer_type="segmentation",
+    )
     shape_write = (channels, 3, 4, 5) if channels else (3, 4, 5)
     values = np.arange(1, 1 + np.prod(shape_write), dtype=np.uint64).reshape(shape_write)
     store.write_region((1, 2, 3), values)
@@ -142,21 +165,30 @@ def test_precomputed_nonzero_origin_and_axis_order(tmp_path: Path, channels: int
     np.testing.assert_array_equal(opened.read_region((0, 0, 0), SHAPE), expected)
     info = json.loads((root / "info").read_text())
     assert info["type"] == "segmentation"
-    scale, = info["scales"]
+    (scale,) = info["scales"]
     assert scale["resolution"] == list(RESOLUTION[::-1])
     assert scale["voxel_offset"] == list(OFFSET[::-1])
     assert scale["size"] == list(SHAPE[::-1])
     # Check native file voxel order independently of the wrapper's read method.
     raw_file = root / scale["key"] / "3-7_-5--2_9-11"
-    assert np.fromfile(raw_file, dtype="<u8").reshape(
-        (channels, 2, 3, 4) if channels else (2, 3, 4)
-    ).tolist() == expected[..., :2, :3, :4].tolist()
+    assert (
+        np.fromfile(raw_file, dtype="<u8")
+        .reshape((channels, 2, 3, 4) if channels else (2, 3, 4))
+        .tolist()
+        == expected[..., :2, :3, :4].tolist()
+    )
 
 
 @pytest.fixture
 def volume(tmp_path: Path) -> tuple[VolumeStore, NDArray[np.uint16]]:
-    store = VolumeStore.create(tmp_path / "volume", SHAPE, "uint16", io=settings(),
-                               resolution_nm=RESOLUTION, voxel_offset=OFFSET)
+    store = VolumeStore.create(
+        tmp_path / "volume",
+        SHAPE,
+        "uint16",
+        io=settings(),
+        resolution_nm=RESOLUTION,
+        voxel_offset=OFFSET,
+    )
     data = np.arange(np.prod(SHAPE), dtype=np.uint16).reshape(SHAPE)
     store.write_region((0, 0, 0), data)
     return store, data
@@ -164,7 +196,8 @@ def volume(tmp_path: Path) -> tuple[VolumeStore, NDArray[np.uint16]]:
 
 @pytest.mark.parametrize("mode", ["reflect", "edge", "constant", "symmetric", "wrap"])
 def test_halo_matches_volume_padding(
-    volume: tuple[VolumeStore, NDArray[np.uint16]], mode: PadMode,
+    volume: tuple[VolumeStore, NDArray[np.uint16]],
+    mode: PadMode,
 ) -> None:
     store, data = volume
     core_origin, core_shape, halo = (0, 1, 7), (2, 3, 2), (3, 2, 4)
@@ -177,8 +210,9 @@ def test_halo_matches_volume_padding(
 
 def test_large_halo_with_singleton_axis(tmp_path: Path) -> None:
     data = np.arange(6, dtype=np.uint8).reshape((1, 2, 3))
-    store = VolumeStore.create(tmp_path / "volume", data.shape, data.dtype,
-                               resolution_nm=RESOLUTION, io=settings())
+    store = VolumeStore.create(
+        tmp_path / "volume", data.shape, data.dtype, resolution_nm=RESOLUTION, io=settings()
+    )
     store.write_region((0, 0, 0), data)
     tile = store.read_halo_tile((0, 0, 0), (1, 1, 1), (3, 4, 5))
     padded = np.pad(data, [(3, 3), (4, 4), (5, 5)], mode="reflect")
@@ -191,7 +225,7 @@ def test_chunk_grid_covers_once_and_rejects_out_of_bounds(
     store, data = volume
     visited = np.zeros(SHAPE, dtype=np.uint8)
     for (z, y, x), (dz, dy, dx) in store.iter_chunk_grid((2, 3, 4)):
-        visited[z:z + dz, y:y + dy, x:x + dx] += 1
+        visited[z : z + dz, y : y + dy, x : x + dx] += 1
     assert np.all(visited == 1)
     with pytest.raises(ValueError, match="outside volume"):
         store.read_region((0, 0, -1), SHAPE)
@@ -203,7 +237,8 @@ def test_chunk_grid_covers_once_and_rejects_out_of_bounds(
 
 @pytest.mark.parametrize("enabled", [False, True])
 def test_kvikio_fallback(
-    volume: tuple[VolumeStore, NDArray[np.uint16]], monkeypatch: pytest.MonkeyPatch,
+    volume: tuple[VolumeStore, NDArray[np.uint16]],
+    monkeypatch: pytest.MonkeyPatch,
     enabled: bool,
 ) -> None:
     monkeypatch.setitem(sys.modules, "cupy", None)
@@ -220,8 +255,13 @@ def test_kvikio_fallback(
 def test_kvikio_create_without_cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runtime = SimpleNamespace(getDeviceCount=lambda: 0)
     monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(cuda=SimpleNamespace(runtime=runtime)))
-    store = KvikIOStore.create(tmp_path / "volume", SHAPE, "uint8",
-                              resolution_nm=RESOLUTION, io=IOConfig(use_gds=True, sharded=False, codec="raw"))
+    store = KvikIOStore.create(
+        tmp_path / "volume",
+        SHAPE,
+        "uint8",
+        resolution_nm=RESOLUTION,
+        io=IOConfig(use_gds=True, sharded=False, codec="raw"),
+    )
     assert store.backend == "tensorstore_fallback"
     assert store.fallback_reason == "CUDA device unavailable"
     store.write_region((0, 0, 0), np.full((1, 1, 1), 81, dtype=np.uint8))
@@ -229,7 +269,8 @@ def test_kvikio_create_without_cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_kvikio_preserves_device_buffer_and_falls_back_after_read_failure(
-    volume: tuple[VolumeStore, NDArray[np.uint16]], monkeypatch: pytest.MonkeyPatch,
+    volume: tuple[VolumeStore, NDArray[np.uint16]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store, data = volume
     adapted = KvikIOStore.open(store.path)
@@ -288,18 +329,37 @@ def fake_device_io(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     def enable_gpu() -> Iterator[None]:
         yield
 
-    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(cuda=SimpleNamespace(
-        runtime=SimpleNamespace(getDeviceCount=lambda: 2, getDevice=lambda: 0), Device=device,
-    )))
-    monkeypatch.setitem(sys.modules, "zarr", SimpleNamespace(
-        config=SimpleNamespace(enable_gpu=enable_gpu),
-        open_array=lambda **kwargs: SimpleNamespace(get_basic_selection=select),
-    ))
-    monkeypatch.setitem(sys.modules, "zarr.core.buffer", SimpleNamespace(
-        default_buffer_prototype=lambda: SimpleNamespace(buffer=Buffer, nd_buffer=NDBuffer),
-    ))
-    monkeypatch.setitem(sys.modules, "kvikio.defaults", SimpleNamespace(is_compat_mode_preferred=lambda: False))
-    monkeypatch.setitem(sys.modules, "kvikio.zarr", SimpleNamespace(GDSStore=lambda **kwargs: object()))
+    monkeypatch.setitem(
+        sys.modules,
+        "cupy",
+        SimpleNamespace(
+            cuda=SimpleNamespace(
+                runtime=SimpleNamespace(getDeviceCount=lambda: 2, getDevice=lambda: 0),
+                Device=device,
+            )
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "zarr",
+        SimpleNamespace(
+            config=SimpleNamespace(enable_gpu=enable_gpu),
+            open_array=lambda **kwargs: SimpleNamespace(get_basic_selection=select),
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "zarr.core.buffer",
+        SimpleNamespace(
+            default_buffer_prototype=lambda: SimpleNamespace(buffer=Buffer, nd_buffer=NDBuffer),
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules, "kvikio.defaults", SimpleNamespace(is_compat_mode_preferred=lambda: False)
+    )
+    monkeypatch.setitem(
+        sys.modules, "kvikio.zarr", SimpleNamespace(GDSStore=lambda **kwargs: object())
+    )
     return reads
 
 
@@ -307,7 +367,9 @@ def test_gds_routes_host_codecs_to_tensorstore(tmp_path: Path, fake_device_io: l
     codecs: tuple[Literal["zstd", "raw"], ...] = ("zstd", "raw")
     for codec in codecs:
         io = IOConfig(use_gds=True, sharded=False, codec=codec)
-        store = VolumeStore.create(tmp_path / codec, SHAPE, "uint8", resolution_nm=RESOLUTION, io=io)
+        store = VolumeStore.create(
+            tmp_path / codec, SHAPE, "uint8", resolution_nm=RESOLUTION, io=io
+        )
         store.write_region((0, 0, 0), np.full(SHAPE, 81, dtype=np.uint8))
         adapted = KvikIOStore.open(store.path, io=io)
         if codec == "zstd":
@@ -321,7 +383,9 @@ def test_gds_routes_host_codecs_to_tensorstore(tmp_path: Path, fake_device_io: l
             assert adapted.read_region((0, 0, 0), (1, 1, 1)).item() == 42
 
 
-def test_prefetched_gds_tile_reads_on_selected_cuda_device(tmp_path: Path, fake_device_io: list[int]) -> None:
+def test_prefetched_gds_tile_reads_on_selected_cuda_device(
+    tmp_path: Path, fake_device_io: list[int]
+) -> None:
     io = IOConfig(use_gds=True, sharded=False, codec="raw")
     store = VolumeStore.create(tmp_path / "input", SHAPE, "uint8", resolution_nm=RESOLUTION, io=io)
     adapted = KvikIOStore.open(store.path, io=io, cuda_device_index=1)
@@ -333,7 +397,8 @@ def test_prefetched_gds_tile_reads_on_selected_cuda_device(tmp_path: Path, fake_
 
 
 def test_prefetch_bounds_live_reads_and_early_exit(
-    volume: tuple[VolumeStore, NDArray[np.uint16]], monkeypatch: pytest.MonkeyPatch,
+    volume: tuple[VolumeStore, NDArray[np.uint16]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store, _ = volume
     halo = (1, 2, 3)
@@ -353,8 +418,9 @@ def test_prefetch_bounds_live_reads_and_early_exit(
 
     monkeypatch.setattr(store, "read_halo_tile", read)
     monkeypatch.setattr("em_recon.io.prefetch._cuda_pinner", lambda: None)
-    with PinnedPrefetcher(store, store.iter_chunk_grid((2, 3, 4)), halo,
-                          max_in_flight=2, num_workers=6) as prefetch:
+    with PinnedPrefetcher(
+        store, store.iter_chunk_grid((2, 3, 4)), halo, max_in_flight=2, num_workers=6
+    ) as prefetch:
         try:
             assert hit_limit.wait(5)
             with count_lock:
@@ -402,7 +468,9 @@ def test_directory_fingerprint_is_path_sensitive_and_deterministic(tmp_path: Pat
         expected.update(len(name).to_bytes(8, "little") + name)
         expected.update(len(body).to_bytes(8, "little") + blake3(body).digest())
         (second / name.decode()).write_bytes(body)
-    assert compute_directory_blake3(first) == compute_directory_blake3(second) == expected.hexdigest()
+    assert (
+        compute_directory_blake3(first) == compute_directory_blake3(second) == expected.hexdigest()
+    )
     (second / "a").rename(second / "c")
     assert compute_directory_blake3(second) != expected.hexdigest()
     (first / "link").symlink_to(second / "b")
@@ -410,13 +478,22 @@ def test_directory_fingerprint_is_path_sensitive_and_deterministic(tmp_path: Pat
         compute_directory_blake3(first)
 
 
-def test_flat_manifest_uses_syndb_platform_and_zyx_wire_frame(volume: tuple[VolumeStore, NDArray[np.uint16]]) -> None:
+def test_flat_manifest_uses_syndb_platform_and_zyx_wire_frame(
+    volume: tuple[VolumeStore, NDArray[np.uint16]],
+) -> None:
     store, _ = volume
-    manifest = store.build_release_manifest(dataset_id="sample", layer_name="labels", revision="v1",
-                                            license="CC0-1.0", visibility="embargoed",
-                                            io=IOConfig(input_platform="s3", release_platform="web_knossos"))
+    manifest = store.build_release_manifest(
+        dataset_id="sample",
+        layer_name="labels",
+        revision="v1",
+        license="CC0-1.0",
+        visibility="embargoed",
+        io=IOConfig(input_platform="s3", release_platform="web_knossos"),
+    )
     assert manifest.blake3_hex == compute_directory_blake3(store.path)
-    assert manifest.total_bytes == sum(p.stat().st_size for p in store.path.rglob("*") if p.is_file())
+    assert manifest.total_bytes == sum(
+        p.stat().st_size for p in store.path.rglob("*") if p.is_file()
+    )
     assert manifest.volume_shape == SHAPE
     assert manifest.dtype == "uint16"
     assert manifest.created_at_utc.utcoffset() == timedelta(0)

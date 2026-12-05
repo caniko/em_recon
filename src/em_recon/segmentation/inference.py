@@ -52,11 +52,11 @@ class InferenceResult:
 
     @property
     def affinities(self) -> Any | None:
-        return self.prediction[:len(self.affinity_offsets)] if self.affinity_offsets else None
+        return self.prediction[: len(self.affinity_offsets)] if self.affinity_offsets else None
 
     @property
     def lsds(self) -> Any | None:
-        return self.prediction[len(self.affinity_offsets):] if self.affinity_offsets else None
+        return self.prediction[len(self.affinity_offsets) :] if self.affinity_offsets else None
 
     @property
     def organelle_continuous(self) -> Any | None:
@@ -88,16 +88,28 @@ class SlidingWindowInferer:
         return self.volume_shape_zyx or (z + shape[0], y + shape[1], x + shape[2])
 
     def __post_init__(self) -> None:
-        if any(t < 1 or not 0 <= h < t for t, h in zip(self.tile_shape, self.halo_zyx, strict=True)):
+        if any(
+            t < 1 or not 0 <= h < t for t, h in zip(self.tile_shape, self.halo_zyx, strict=True)
+        ):
             raise ValueError("window widths must be positive and larger than their tapers")
 
     def _tiles(
-        self, volume: Array | VolumeStore, shape: Index3, tile: Index3, *, resident: bool = False,
+        self,
+        volume: Array | VolumeStore,
+        shape: Index3,
+        tile: Index3,
+        *,
+        resident: bool = False,
     ) -> Iterator[tuple[Slices3, Any]]:
         starts = [
             _starts(n, t, h, origin, limit)
             for n, t, h, origin, limit in zip(
-                shape, tile, self.halo_zyx, self.tile_origin_zyx, self._volume_shape(shape), strict=True,
+                shape,
+                tile,
+                self.halo_zyx,
+                self.tile_origin_zyx,
+                self._volume_shape(shape),
+                strict=True,
             )
         ]
         for z, y, x in product(*starts):
@@ -128,7 +140,9 @@ class SlidingWindowInferer:
         if channels != self.config.in_channels:
             raise ValueError(f"expected {self.config.in_channels} input channels, got {channels}")
         shape = (full_shape[-3], full_shape[-2], full_shape[-1])
-        tile = tuple(min(n, t) for n, t in zip(self._volume_shape(shape), self.tile_shape, strict=True))
+        tile = tuple(
+            min(n, t) for n, t in zip(self._volume_shape(shape), self.tile_shape, strict=True)
+        )
         tile_zyx = (tile[0], tile[1], tile[2])
         weight = hann_window_3d(tile_zyx, self.halo_zyx)
         torch: Any = modules.get("torch")
@@ -154,12 +168,19 @@ class SlidingWindowInferer:
                 normalized = tensor.to(dtype=torch.float32)
                 if cast(Any, volume).dtype.kind == "u":
                     normalized.div_(int(np.iinfo(cast(Any, volume).dtype).max))
-                output, count, dtype = self._cuda(torch, predictor, device, shape, weight,
-                                                  self._tiles(normalized, shape, tile_zyx, resident=True),
-                                                  resident=True)
+                output, count, dtype = self._cuda(
+                    torch,
+                    predictor,
+                    device,
+                    shape,
+                    weight,
+                    self._tiles(normalized, shape, tile_zyx, resident=True),
+                    resident=True,
+                )
             else:
-                output, count, dtype = self._cuda(torch, predictor, device, shape, weight,
-                                                  self._tiles(volume, shape, tile_zyx))
+                output, count, dtype = self._cuda(
+                    torch, predictor, device, shape, weight, self._tiles(volume, shape, tile_zyx)
+                )
                 upload_bytes = count * channels * weight.nbytes
             upload_bytes += weight.nbytes
         else:
@@ -175,13 +196,25 @@ class SlidingWindowInferer:
         affinity_offsets = self.config.affinity_offsets
         voxels = shape[0] * shape[1] * shape[2]
         return InferenceResult(
-            output, self.config.mode, affinity_offsets,
-            InferenceTelemetry(count, count * weight.size, dtype, str(output.device) if cuda else "cpu",
-                               perf_counter() - start, len(affinity_offsets) * voxels * 4, upload_bytes),
+            output,
+            self.config.mode,
+            affinity_offsets,
+            InferenceTelemetry(
+                count,
+                count * weight.size,
+                dtype,
+                str(output.device) if cuda else "cpu",
+                perf_counter() - start,
+                len(affinity_offsets) * voxels * 4,
+                upload_bytes,
+            ),
         )
 
     def _cpu(
-        self, predict: PredictorProtocol, shape: Index3, weight: FloatArray,
+        self,
+        predict: PredictorProtocol,
+        shape: Index3,
+        weight: FloatArray,
         tiles: Iterator[tuple[Slices3, FloatArray]],
     ) -> tuple[FloatArray, int]:
         numerator = np.zeros((self.config.out_channels, *shape), dtype=np.float32)
@@ -204,8 +237,15 @@ class SlidingWindowInferer:
             raise ValueError(f"predictor returned {prediction.shape}, expected {expected}")
 
     def _cuda(
-        self, torch: Any, predictor: Any, device: Any, shape: Index3, host_weight: FloatArray,
-        tiles: Iterator[tuple[Slices3, Any]], *, resident: bool = False,
+        self,
+        torch: Any,
+        predictor: Any,
+        device: Any,
+        shape: Index3,
+        host_weight: FloatArray,
+        tiles: Iterator[tuple[Slices3, Any]],
+        *,
+        resident: bool = False,
     ) -> tuple[Any, int, str]:
         model = predictor.to(device).eval()
         bf16 = torch.cuda.get_device_capability(device)[0] >= 8
@@ -214,11 +254,21 @@ class SlidingWindowInferer:
         h2d_stream = torch.cuda.Stream(device=device)
         compute_stream = torch.cuda.Stream(device=device)
         weight = torch.from_numpy(host_weight).to(device)
-        numerator = torch.zeros((self.config.out_channels, *shape), device=device, dtype=torch.float32)
+        numerator = torch.zeros(
+            (self.config.out_channels, *shape), device=device, dtype=torch.float32
+        )
         denominator = torch.zeros(shape, device=device, dtype=torch.float32)
         batch_shape = (1, self.config.in_channels, *host_weight.shape)
-        pinned = [] if resident else [torch.empty(batch_shape, dtype=torch.float32, pin_memory=True) for _ in range(2)]
-        buffers = [] if resident else [torch.empty(batch_shape, device=device, dtype=torch.float32) for _ in range(2)]
+        pinned = (
+            []
+            if resident
+            else [torch.empty(batch_shape, dtype=torch.float32, pin_memory=True) for _ in range(2)]
+        )
+        buffers = (
+            []
+            if resident
+            else [torch.empty(batch_shape, device=device, dtype=torch.float32) for _ in range(2)]
+        )
         uploaded = [] if resident else [torch.cuda.Event() for _ in range(2)]
         computed = [] if resident else [torch.cuda.Event() for _ in range(2)]
         compute_stream.wait_stream(main_stream)

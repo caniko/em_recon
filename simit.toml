@@ -1,0 +1,25 @@
+[flake]
+scope = "full"
+mode = "custom"
+backend = "py-harbor"
+components = ["treefmt", "nix-flake-check", "uv-mypy"]
+
+[flake.expected_outputs]
+packages = ["em-recon-cpu", "oci-em-recon"]
+apps = ["em-recon-cpu"]
+dev_shells = ["cpu", "nvidia"]
+checks = [
+  "flake-eval",
+  "formatting",
+  "lint",
+  "offline-tests",
+  "typecheck",
+  "oci-em-recon-check",
+]
+
+[ci]
+platform = "github"
+provider = "actions"
+runtime = "nix"
+runner = "ubuntu-24.04"
+nix_builds = [".#em-recon-cpu", ".#oci-em-recon"]

@@ -50,13 +50,25 @@ def _ome_metadata(spatial: AnisotropyConfig, has_channels: bool) -> dict[str, An
     return {
         "zarr_format": 3,
         "node_type": "group",
-        "attributes": {"ome": {"version": "0.5", "multiscales": [{
-            "axes": axes,
-            "datasets": [{"path": "0", "coordinateTransformations": [
-                {"type": "scale", "scale": scale},
-                {"type": "translation", "translation": translation},
-            ]}],
-        }]}},
+        "attributes": {
+            "ome": {
+                "version": "0.5",
+                "multiscales": [
+                    {
+                        "axes": axes,
+                        "datasets": [
+                            {
+                                "path": "0",
+                                "coordinateTransformations": [
+                                    {"type": "scale", "scale": scale},
+                                    {"type": "translation", "translation": translation},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        },
     }
 
 
@@ -69,18 +81,28 @@ def _zarr_spec(path: Path, shape: tuple[int, ...], dtype: str, io: IOConfig) -> 
         codecs.append({"name": "gzip", "configuration": {"level": 6}})
     grid_shape = prefix + io.chunk_shape
     if io.sharded:
-        codecs = [{"name": "sharding_indexed", "configuration": {
-            "chunk_shape": grid_shape,
-            "codecs": codecs,
-            "index_codecs": [{"name": "bytes", "configuration": {"endian": "little"}},
-                             {"name": "crc32c"}],
-            "index_location": "end",
-        }}]
+        codecs = [
+            {
+                "name": "sharding_indexed",
+                "configuration": {
+                    "chunk_shape": grid_shape,
+                    "codecs": codecs,
+                    "index_codecs": [
+                        {"name": "bytes", "configuration": {"endian": "little"}},
+                        {"name": "crc32c"},
+                    ],
+                    "index_location": "end",
+                },
+            }
+        ]
         grid_shape = prefix + io.shard_shape
     return {
-        "driver": "zarr3", "kvstore": _file_store(path),
+        "driver": "zarr3",
+        "kvstore": _file_store(path),
         "metadata": {
-            "shape": shape, "data_type": dtype, "codecs": codecs,
+            "shape": shape,
+            "data_type": dtype,
+            "codecs": codecs,
             "dimension_names": list("czyx" if prefix else "zyx"),
             "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": grid_shape}},
         },
@@ -92,7 +114,7 @@ def _open_ome(root: Path) -> tuple[Path, AnisotropyConfig, tuple[str, ...]]:
         ome = json.load(source)["attributes"]["ome"]
     if ome["version"] != "0.5":
         raise ValueError("only OME-NGFF 0.5 volumes are supported")
-    multiscale, = ome["multiscales"]
+    (multiscale,) = ome["multiscales"]
     axes = tuple(axis["name"] for axis in multiscale["axes"])
     if axes not in (tuple("zyx"), tuple("czyx")) or any(
         axis.get("unit") != "nanometer" for axis in multiscale["axes"][-3:]
@@ -106,8 +128,10 @@ def _open_ome(root: Path) -> tuple[Path, AnisotropyConfig, tuple[str, ...]]:
     scale = [1.0] * length
     origin = [0.0] * length
     # Dataset transforms are applied first, followed by any group transforms.
-    for transforms in (dataset["coordinateTransformations"],
-                       multiscale.get("coordinateTransformations", [])):
+    for transforms in (
+        dataset["coordinateTransformations"],
+        multiscale.get("coordinateTransformations", []),
+    ):
         for transform in transforms:
             if transform["type"] == "scale":
                 values = transform["scale"]
@@ -118,9 +142,10 @@ def _open_ome(root: Path) -> tuple[Path, AnisotropyConfig, tuple[str, ...]]:
             else:
                 raise ValueError("expected only scale and translation transforms")
     spatial = AnisotropyConfig(voxel_resolution_nm=_spatial(scale))
-    offsets = [translation / spacing for translation, spacing in zip(
-        origin[-3:], spatial.voxel_resolution_nm, strict=True
-    )]
+    offsets = [
+        translation / spacing
+        for translation, spacing in zip(origin[-3:], spatial.voxel_resolution_nm, strict=True)
+    ]
     if any(not np.isclose(value, round(value), rtol=0, atol=1e-8) for value in offsets):
         raise ValueError("OME translation does not correspond to an integer voxel offset")
     spatial = AnisotropyConfig(
@@ -152,8 +177,12 @@ class VolumeStore:
     """
 
     def __init__(
-        self, root: Path, array_path: Path, storage_format: StorageFormat,
-        array: ts.TensorStore, spatial: AnisotropyConfig,
+        self,
+        root: Path,
+        array_path: Path,
+        storage_format: StorageFormat,
+        array: ts.TensorStore,
+        spatial: AnisotropyConfig,
     ) -> None:
         self.path = root
         self._array_path = array_path
@@ -168,8 +197,13 @@ class VolumeStore:
 
     @classmethod
     def create(
-        cls, path: str | Path, shape: tuple[int, ...], dtype: DTypeLike, *,
-        resolution_nm: Length3, voxel_offset: Index3 = (0, 0, 0),
+        cls,
+        path: str | Path,
+        shape: tuple[int, ...],
+        dtype: DTypeLike,
+        *,
+        resolution_nm: Length3,
+        voxel_offset: Index3 = (0, 0, 0),
         io: IOConfig | None = None,
         layer_type: Literal["image", "segmentation"] = "image",
     ) -> Self:
@@ -195,16 +229,19 @@ class VolumeStore:
                 raise FileExistsError(root)
             array_path = root
             spec = {
-                "driver": "neuroglancer_precomputed", "kvstore": _file_store(root),
+                "driver": "neuroglancer_precomputed",
+                "kvstore": _file_store(root),
                 "multiscale_metadata": {
-                    "type": layer_type, "data_type": dtype_name,
+                    "type": layer_type,
+                    "data_type": dtype_name,
                     "num_channels": shape[0] if len(shape) == 4 else 1,
                 },
                 "scale_metadata": {
                     "size": _spatial(shape)[::-1],
                     "resolution": spatial.voxel_resolution_nm[::-1],
                     "voxel_offset": spatial.voxel_offset[::-1],
-                    "chunk_size": io.chunk_shape[::-1], "encoding": "raw",
+                    "chunk_size": io.chunk_shape[::-1],
+                    "encoding": "raw",
                 },
             }
             array = cls._precomputed_view(ts.open(spec, create=True).result())
@@ -234,9 +271,15 @@ class VolumeStore:
                 voxel_resolution_nm=tuple(reversed(scale["resolution"])),
                 voxel_offset=tuple(reversed(scale.get("voxel_offset", [0, 0, 0]))),
             )
-            array = cls._precomputed_view(ts.open({
-                "driver": "neuroglancer_precomputed", "kvstore": _file_store(root), "scale_index": 0,
-            }).result())
+            array = cls._precomputed_view(
+                ts.open(
+                    {
+                        "driver": "neuroglancer_precomputed",
+                        "kvstore": _file_store(root),
+                        "scale_index": 0,
+                    }
+                ).result()
+            )
         return cls(root, array_path, format, array, spatial)
 
     @staticmethod
@@ -245,9 +288,13 @@ class VolumeStore:
         return array[0] if array.shape[0] == 1 else array
 
     def _region(self, origin: Index3, shape: Index3) -> Slices3:
-        if len(origin) != 3 or len(shape) != 3 or any(
-            start < 0 or n <= 0 or start + n > limit
-            for start, n, limit in zip(origin, shape, self.shape)
+        if (
+            len(origin) != 3
+            or len(shape) != 3
+            or any(
+                start < 0 or n <= 0 or start + n > limit
+                for start, n, limit in zip(origin, shape, self.shape)
+            )
         ):
             raise ValueError(f"region {origin=} {shape=} is outside volume shape {self.shape}")
         return _spatial([slice(start, start + n) for start, n in zip(origin, shape)])
@@ -267,7 +314,10 @@ class VolumeStore:
         self._write(self._channel_prefix + self._region(origin_zyx, _spatial(data.shape)), data)
 
     def read_halo_tile(
-        self, core_origin: Index3, core_shape: Index3, halo_zyx: Index3,
+        self,
+        core_origin: Index3,
+        core_shape: Index3,
+        halo_zyx: Index3,
         pad_mode: PadMode | Literal["clip"] = "reflect",
     ) -> TileBatch:
         """Pad at true volume boundaries, or clip the halo with `pad_mode="clip"`."""
@@ -278,13 +328,19 @@ class VolumeStore:
             raise ValueError(f"unsupported pad mode: {pad_mode}")
         if pad_mode == "clip":
             origin = _spatial([max(0, o - h) for o, h in zip(core_origin, halo_zyx)])
-            shape = _spatial([
-                min(limit, o + n + h) - first
-                for o, n, h, first, limit in zip(core_origin, core_shape, halo_zyx, origin, self.shape)
-            ])
+            shape = _spatial(
+                [
+                    min(limit, o + n + h) - first
+                    for o, n, h, first, limit in zip(
+                        core_origin, core_shape, halo_zyx, origin, self.shape
+                    )
+                ]
+            )
             left_halo = _spatial([o - first for o, first in zip(core_origin, origin)])
             valid_window = _spatial([slice(0, n) for n in shape])
-            return TileBatch(self.read_region(origin, shape), core_origin, core_shape, left_halo, valid_window)
+            return TileBatch(
+                self.read_region(origin, shape), core_origin, core_shape, left_halo, valid_window
+            )
         start: list[int] = []
         sizes: list[int] = []
         valid: list[slice] = []
@@ -327,21 +383,39 @@ class VolumeStore:
         if len(chunk_shape) != 3 or any(n <= 0 for n in chunk_shape):
             raise ValueError("chunk shape must contain three positive widths")
         for origin in product(*(range(0, n, c) for n, c in zip(self.shape, chunk_shape))):
-            yield _spatial(origin), _spatial([
-                min(c, n - o) for o, c, n in zip(origin, chunk_shape, self.shape)
-            ])
+            yield (
+                _spatial(origin),
+                _spatial([min(c, n - o) for o, c, n in zip(origin, chunk_shape, self.shape)]),
+            )
 
     def build_release_manifest(
-        self, *, dataset_id: str, layer_name: str, revision: str, license: str,
-        visibility: Visibility, layer_uri: str | None = None,
-        io: IOConfig | None = None, producer_version: str = __version__,
+        self,
+        *,
+        dataset_id: str,
+        layer_name: str,
+        revision: str,
+        license: str,
+        visibility: Visibility,
+        layer_uri: str | None = None,
+        io: IOConfig | None = None,
+        producer_version: str = __version__,
     ) -> ReleaseManifest:
         digest, size = _directory_fingerprint(self.path)
         return ReleaseManifest(
-            dataset_id=dataset_id, layer_name=layer_name, layer_uri=layer_uri or self.path.as_uri(),
-            upstream_platform=io.release_platform if io else "boss_db", revision=revision,
-            storage_format=self.format, voxel_resolution_nm=self.resolution_nm,
-            voxel_offset=self.voxel_offset, volume_shape=self.shape, dtype=self.dtype.name,
-            total_bytes=size, blake3_hex=digest, license=license, visibility=visibility,
-            producer_version=producer_version, created_at_utc=datetime.now(UTC),
+            dataset_id=dataset_id,
+            layer_name=layer_name,
+            layer_uri=layer_uri or self.path.as_uri(),
+            upstream_platform=io.release_platform if io else "boss_db",
+            revision=revision,
+            storage_format=self.format,
+            voxel_resolution_nm=self.resolution_nm,
+            voxel_offset=self.voxel_offset,
+            volume_shape=self.shape,
+            dtype=self.dtype.name,
+            total_bytes=size,
+            blake3_hex=digest,
+            license=license,
+            visibility=visibility,
+            producer_version=producer_version,
+            created_at_utc=datetime.now(UTC),
         )

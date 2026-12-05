@@ -94,8 +94,11 @@ def test_torch_model_handles_odd_anisotropic_and_isotropic_tiles() -> None:
     )
     for mode, strides, channels in cases:
         config = ResidualUNet3D(
-            mode=mode, strides=strides, features=(2, 4, 4),
-            organelle_channels=2, long_range_offsets=((0, -3, 0),),
+            mode=mode,
+            strides=strides,
+            features=(2, 4, 4),
+            organelle_channels=2,
+            long_range_offsets=((0, -3, 0),),
         )
         model = build_torch_residual_unet3d(config)
         with torch.no_grad():
@@ -106,7 +109,9 @@ def test_torch_model_handles_odd_anisotropic_and_isotropic_tiles() -> None:
         np.testing.assert_allclose(result.prediction, 1 / (1 + np.exp(2)) if channels == 14 else -2)
 
 
-def test_defects_mask_both_endpoints_without_damaging_other_neurites(phantom: SyntheticEMPhantom) -> None:
+def test_defects_mask_both_endpoints_without_damaging_other_neurites(
+    phantom: SyntheticEMPhantom,
+) -> None:
     raw = phantom.raw_em.copy()
     raw[0] = 0
     raw[-1] = 255
@@ -124,20 +129,28 @@ def test_defects_mask_both_endpoints_without_damaging_other_neurites(phantom: Sy
         touches = defects[src] | defects[dst]
         assert np.all(masked[i][src][touches] == 0)
         np.testing.assert_array_equal(masked[i][src][~touches], original[i][src][~touches])
-    result = LocalPostProcessor(RESOLUTION).process(masked, affinity_offsets=offsets, defect_mask=defects)
+    result = LocalPostProcessor(RESOLUTION).process(
+        masked, affinity_offsets=offsets, defect_mask=defects
+    )
     assert not result.local_labels[defects].any()
     assert result.local_labels[phantom.spine_info.shaft_voxel] != 0
 
 
 @pytest.mark.parametrize("missing", ["torch", "cuda", "cupy", "rmm"])
-def test_allocator_falls_back_when_gpu_unavailable(monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+def test_allocator_falls_back_when_gpu_unavailable(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
     def load(name: str) -> SimpleNamespace:
         if name == missing:
             raise ModuleNotFoundError(name)
-        return SimpleNamespace(cuda=SimpleNamespace(
-            is_available=lambda: missing != "cuda", is_initialized=lambda: False,
-            device_count=lambda: 1, runtime=SimpleNamespace(getDevice=lambda: 0),
-        ))
+        return SimpleNamespace(
+            cuda=SimpleNamespace(
+                is_available=lambda: missing != "cuda",
+                is_initialized=lambda: False,
+                device_count=lambda: 1,
+                runtime=SimpleNamespace(getDevice=lambda: 0),
+            )
+        )
 
     monkeypatch.setattr(gpu_local, "import_module", load)
     monkeypatch.setattr(gpu_local, "_RMM_INIT_STATE", None)
@@ -148,7 +161,8 @@ def test_allocator_falls_back_when_gpu_unavailable(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.parametrize("failure", [False, True])
 def test_allocator_initializes_once_after_pytorch_accepts_binding(
-    monkeypatch: pytest.MonkeyPatch, failure: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: bool,
 ) -> None:
     torch_allocator, cupy_allocator, previous = object(), object(), object()
     reinitialize, cupy_bind = Mock(), Mock()
@@ -168,15 +182,22 @@ def test_allocator_initializes_once_after_pytorch_accepts_binding(
 
     torch_bind = Mock(side_effect=swap_torch_allocator)
     libraries = {
-        "torch": SimpleNamespace(cuda=SimpleNamespace(
-            is_available=lambda: True, is_initialized=lambda: torch_initialized,
-            memory=SimpleNamespace(change_current_allocator=torch_bind),
-            current_device=lazy_current_device, device_count=lambda: 2,
-        )),
-        "cupy": SimpleNamespace(cuda=SimpleNamespace(
-            set_allocator=cupy_bind, get_allocator=lambda: previous,
-            runtime=SimpleNamespace(getDevice=cupy_device),
-        )),
+        "torch": SimpleNamespace(
+            cuda=SimpleNamespace(
+                is_available=lambda: True,
+                is_initialized=lambda: torch_initialized,
+                memory=SimpleNamespace(change_current_allocator=torch_bind),
+                current_device=lazy_current_device,
+                device_count=lambda: 2,
+            )
+        ),
+        "cupy": SimpleNamespace(
+            cuda=SimpleNamespace(
+                set_allocator=cupy_bind,
+                get_allocator=lambda: previous,
+                runtime=SimpleNamespace(getDevice=cupy_device),
+            )
+        ),
         "rmm": SimpleNamespace(reinitialize=reinitialize),
         "rmm.allocators.torch": SimpleNamespace(rmm_torch_allocator=torch_allocator),
         "rmm.allocators.cupy": SimpleNamespace(rmm_cupy_allocator=cupy_allocator),
@@ -200,19 +221,27 @@ def test_allocator_initializes_once_after_pytorch_accepts_binding(
     cupy_device.return_value = 1
     with pytest.raises(RuntimeError, match="different CUDA device or pool"):
         init_unified_gpu_allocator(config)
-    reinitialize.assert_called_once_with(pool_allocator=True, initial_pool_size=32 * 1024**2, devices=[0])
+    reinitialize.assert_called_once_with(
+        pool_allocator=True, initial_pool_size=32 * 1024**2, devices=[0]
+    )
     torch_bind.assert_called_once_with(torch_allocator)
     cupy_bind.assert_called_once_with(cupy_allocator)
 
 
-def test_dlpack_handoff_uses_detached_cuda_tensor_without_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dlpack_handoff_uses_detached_cuda_tensor_without_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     detached, view = object(), object()
     from_dlpack = Mock(return_value=view)
     device = Mock(side_effect=lambda _: nullcontext())
     cupy = SimpleNamespace(from_dlpack=from_dlpack, cuda=SimpleNamespace(Device=device))
     monkeypatch.setattr(gpu_local, "import_module", {"cupy": cupy}.__getitem__)
-    tensor = SimpleNamespace(is_cuda=True, is_contiguous=lambda: True,
-                             detach=Mock(return_value=detached), device=SimpleNamespace(index=1))
+    tensor = SimpleNamespace(
+        is_cuda=True,
+        is_contiguous=lambda: True,
+        detach=Mock(return_value=detached),
+        device=SimpleNamespace(index=1),
+    )
     assert torch_to_cupy_zero_copy(tensor) is view
     device.assert_called_once_with(1)
     from_dlpack.assert_called_once_with(detached)
@@ -262,14 +291,21 @@ def test_bounded_cavities_preserve_invaginations_and_large_or_ambiguous_holes() 
     defect = np.zeros_like(source, dtype=np.bool_)
     defect[3, 8, 4] = True
     result = LocalPostProcessor(RESOLUTION, max_cavity_volume_nm3=1280).process(
-        _affinities(source), defect_mask=defect,
+        _affinities(source),
+        defect_mask=defect,
     )
     labels = result.local_labels
     owner = labels[2, 3, 3]
     assert owner != 0 and labels[3, 4, 4] == owner
     assert np.all(labels[3:5, 5, 6] == owner)
     assert result.cavities_filled == 2
-    for region in (labels[3:6, 8, 8], labels[:5, 10, 10], labels[1, 12, 12], labels[3, 8, 4], labels[3, 10, 4]):
+    for region in (
+        labels[3:6, 8, 8],
+        labels[:5, 10, 10],
+        labels[1, 12, 12],
+        labels[3, 8, 4],
+        labels[3, 10, 4],
+    ):
         assert not np.any(region)
     assert owner != labels[3, 10, 5] != 0
 
@@ -292,7 +328,9 @@ def test_organelle_sdf_is_preserved_and_instances_are_optional(phantom: Syntheti
     np.testing.assert_array_equal(result.organelle_continuous, sdf)
     np.testing.assert_array_equal(result.local_labels != 0, sdf[0] < 0)
     assert result.num_supervoxels > 0
-    disabled = LocalPostProcessor(RESOLUTION, extract_organelle_instances=False).process(sdf, mode="organelle_continuous")
+    disabled = LocalPostProcessor(RESOLUTION, extract_organelle_instances=False).process(
+        sdf, mode="organelle_continuous"
+    )
     assert disabled.num_supervoxels == 0 and not disabled.local_labels.any()
     np.testing.assert_array_equal(disabled.organelle_continuous, sdf)
 
@@ -301,14 +339,19 @@ def test_seam_packet_only_exports_compact_positive_samples() -> None:
     affinities = np.zeros((3, 1, 3, 4), dtype=np.float32)
     affinities[2, 0, :, 3] = [0.8, 0.3, 0.9]
     result = LocalPostProcessor(RESOLUTION).process(
-        affinities, core_slices=(slice(0, 1), slice(0, 3), slice(0, 3)),
+        affinities,
+        core_slices=(slice(0, 1), slice(0, 3), slice(0, 3)),
     )
     packet = result.seam_packet
     assert (result.local_labels[0, :, -1] != 0).tolist() == [True, False, True]
     assert len(set(result.local_labels[0, (0, 2), -1])) == 2
     assert packet.faces["x_max"].cross_boundary
-    np.testing.assert_array_equal(packet.faces["x_max"].outgoing_samples, affinities[2, 0, (0, 2), 3])
-    assert all(face.outgoing_samples is None for name, face in packet.faces.items() if name != "x_max")
+    np.testing.assert_array_equal(
+        packet.faces["x_max"].outgoing_samples, affinities[2, 0, (0, 2), 3]
+    )
+    assert all(
+        face.outgoing_samples is None for name, face in packet.faces.items() if name != "x_max"
+    )
     assert result.telemetry.seam_packet_bytes == packet.nbytes
     assert result.telemetry.seam_affinity_payload_bytes == 8
     assert result.telemetry.seam_affinity_pcie_bytes == 0
@@ -321,7 +364,8 @@ def test_seam_halo_connections_do_not_merge_core_components() -> None:
     affinities[2, 0, :, 1] = 1  # Both core voxels touch the right halo.
     affinities[1, 0, 1, 1] = 1  # Only the halo voxels connect along Y.
     result = LocalPostProcessor(RESOLUTION).process(
-        affinities, core_slices=(slice(0, 1), slice(0, 2), slice(0, 1)),
+        affinities,
+        core_slices=(slice(0, 1), slice(0, 2), slice(0, 1)),
     )
     assert result.local_labels.ravel().tolist() == [1, 2]
 
@@ -329,10 +373,12 @@ def test_seam_halo_connections_do_not_merge_core_components() -> None:
 def test_positive_seam_uses_actual_crossing_samples_when_neighbor_is_available() -> None:
     affinities = _affinities(np.ones((3, 4, 5), dtype=np.uint32))
     neighbor = np.repeat(np.array([[7], [9], [9]], dtype=np.uint32), 4, axis=1)
-    outgoing = np.array([[0.2, 0.4, 0.6, 0.8], [0.25, 0.25, 0.25, 0.25], [0.75, 0.75, 0.75, 0.75]],
-                        dtype=np.float32)
+    outgoing = np.array(
+        [[0.2, 0.4, 0.6, 0.8], [0.25, 0.25, 0.25, 0.25], [0.75, 0.75, 0.75, 0.75]], dtype=np.float32
+    )
     result = LocalPostProcessor(RESOLUTION).process(
-        affinities, seam_neighbors={"x_max": SeamNeighbor(neighbor, outgoing)},
+        affinities,
+        seam_neighbors={"x_max": SeamNeighbor(neighbor, outgoing)},
     )
     face = result.seam_packet.faces["x_max"]
     assert face.cross_boundary

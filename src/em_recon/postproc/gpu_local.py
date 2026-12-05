@@ -73,7 +73,9 @@ def init_unified_gpu_allocator(config: HardwareConfig) -> AllocatorStatus:
             return status
 
         if hasattr(torch.cuda, "is_initialized") and torch.cuda.is_initialized():
-            return AllocatorStatus("cpu_fallback", "PyTorch CUDA already initialized before RMM swap")
+            return AllocatorStatus(
+                "cpu_fallback", "PyTorch CUDA already initialized before RMM swap"
+            )
 
         try:
             rmm = import_module("rmm")
@@ -198,14 +200,24 @@ def _crossings(affinities: Any, core: Slices3, valid: Slices3) -> list[tuple[Any
     # Affinities use negative offsets. The positive seam lives at the first
     # halo voxel above the core; reflected padding is never a real endpoint.
     return [
-        (affinities[axis][_face_section(axis, span.start, core)] if span.start > limit.start else None,
-         affinities[axis][_face_section(axis, span.stop, core)] if span.stop < limit.stop else None)
+        (
+            affinities[axis][_face_section(axis, span.start, core)]
+            if span.start > limit.start
+            else None,
+            affinities[axis][_face_section(axis, span.stop, core)]
+            if span.stop < limit.stop
+            else None,
+        )
         for axis, (span, limit) in enumerate(zip(core, valid, strict=True))
     ]
 
 
 def _affinity_components(
-    xp: Any, label: Label, affinities: Any, shape: Index3, threshold: float,
+    xp: Any,
+    label: Label,
+    affinities: Any,
+    shape: Index3,
+    threshold: float,
     crossings: list[tuple[Any, Any]],
 ) -> tuple[Any, int]:
     # Use a staggered lattice: even coordinates are voxels and odd coordinates
@@ -237,7 +249,12 @@ def _affinity_components(
 
 
 def _fill_cavities(
-    xp: Any, label: Label, labels: Any, limit: float, voxel_volume: float, defect: Any,
+    xp: Any,
+    label: Label,
+    labels: Any,
+    limit: float,
+    voxel_volume: float,
+    defect: Any,
 ) -> Any:
     """Fill bounded internal components only if their entire shell has one owner.
 
@@ -280,7 +297,11 @@ def _fill_cavities(
 
 
 def _summarize_face(
-    xp: Any, face: Any, neighbor: Any, affinity: Any, q: float,
+    xp: Any,
+    face: Any,
+    neighbor: Any,
+    affinity: Any,
+    q: float,
 ) -> tuple[Any, Any, Any]:
     foreground = face != 0
     local = face[foreground]
@@ -302,7 +323,11 @@ def _summarize_face(
 
 
 def _faces(
-    xp: Any, labels: Any, affinities: Any, q: float, neighbors: Mapping[FaceName, SeamNeighbor],
+    xp: Any,
+    labels: Any,
+    affinities: Any,
+    q: float,
+    neighbors: Mapping[FaceName, SeamNeighbor],
     crossings: list[tuple[Any, Any]],
 ) -> tuple[list[tuple[Any, Any, Any, Any, Any]], int]:
     faces = []
@@ -359,32 +384,51 @@ class LocalPostProcessor:
     extract_organelle_instances: bool = True
 
     def __post_init__(self) -> None:
-        if min(self.voxel_resolution_nm) <= 0 or min(self.min_physical_volume_nm3, self.max_cavity_volume_nm3) < 0:
+        if (
+            min(self.voxel_resolution_nm) <= 0
+            or min(self.min_physical_volume_nm3, self.max_cavity_volume_nm3) < 0
+        ):
             raise ValueError("resolution must be positive and volume limits nonnegative")
         if not 0 <= self.seam_quantile <= 1:
             raise ValueError("seam quantile must be in [0, 1]")
 
     def __call__(
-        self, inference: InferenceResult, *, chunk_origin_zyx: Index3 = (0, 0, 0), defect_mask: Any = None,
+        self,
+        inference: InferenceResult,
+        *,
+        chunk_origin_zyx: Index3 = (0, 0, 0),
+        defect_mask: Any = None,
         seam_neighbors: Mapping[FaceName, SeamNeighbor] | None = None,
     ) -> LocalPostProcResult:
         return self.process(
-            inference.prediction, mode=inference.mode, affinity_offsets=inference.affinity_offsets,
-            chunk_origin_zyx=chunk_origin_zyx, defect_mask=defect_mask, seam_neighbors=seam_neighbors,
+            inference.prediction,
+            mode=inference.mode,
+            affinity_offsets=inference.affinity_offsets,
+            chunk_origin_zyx=chunk_origin_zyx,
+            defect_mask=defect_mask,
+            seam_neighbors=seam_neighbors,
         )
 
     def process(
-        self, prediction: Any, *, mode: OutputMode = "neurite_aff_lsd",
+        self,
+        prediction: Any,
+        *,
+        mode: OutputMode = "neurite_aff_lsd",
         affinity_offsets: tuple[Index3, ...] = SHORT_RANGE_OFFSETS,
-        chunk_origin_zyx: Index3 = (0, 0, 0), defect_mask: Any = None,
+        chunk_origin_zyx: Index3 = (0, 0, 0),
+        defect_mask: Any = None,
         seam_neighbors: Mapping[FaceName, SeamNeighbor] | None = None,
-        core_slices: Slices3 | None = None, valid_slices: Slices3 | None = None,
+        core_slices: Slices3 | None = None,
+        valid_slices: Slices3 | None = None,
     ) -> LocalPostProcResult:
         """Consume a CZYX prediction; defect masking can mutate its affinity channels."""
         torch = modules.get("torch")
         if torch is not None and isinstance(prediction, torch.Tensor):
-            prediction = (torch_to_cupy_zero_copy(prediction) if prediction.is_cuda
-                          else prediction.detach().numpy())
+            prediction = (
+                torch_to_cupy_zero_copy(prediction)
+                if prediction.is_cuda
+                else prediction.detach().numpy()
+            )
         xp = np if isinstance(prediction, np.ndarray) else import_module("cupy")
         if prediction.ndim != 4 or any(n == 0 for n in prediction.shape):
             raise ValueError("expected a nonempty CZYX prediction")
@@ -397,16 +441,32 @@ class LocalPostProcessor:
 
                 def label(image: Any) -> tuple[Any, int]:
                     return cucim.label(image, background=0, return_num=True, connectivity=1)
+
             return self._process(
-                xp, label, prediction, mode, affinity_offsets, chunk_origin_zyx, defect_mask,
-                {} if seam_neighbors is None else seam_neighbors, core_slices, valid_slices,
+                xp,
+                label,
+                prediction,
+                mode,
+                affinity_offsets,
+                chunk_origin_zyx,
+                defect_mask,
+                {} if seam_neighbors is None else seam_neighbors,
+                core_slices,
+                valid_slices,
             )
 
     def _process(
-        self, xp: Any, label: Label, prediction: Any, mode: OutputMode,
-        offsets: tuple[Index3, ...], origin: Index3, defect: Any,
+        self,
+        xp: Any,
+        label: Label,
+        prediction: Any,
+        mode: OutputMode,
+        offsets: tuple[Index3, ...],
+        origin: Index3,
+        defect: Any,
         neighbors: Mapping[FaceName, SeamNeighbor],
-        core: Slices3 | None, valid: Slices3 | None,
+        core: Slices3 | None,
+        valid: Slices3 | None,
     ) -> LocalPostProcResult:
         full = tuple(slice(0, n) for n in prediction.shape[1:])
         if core is None:
@@ -425,27 +485,41 @@ class LocalPostProcessor:
         dust = cavities = count = 0
         if mode == "neurite_aff_lsd":
             if offsets[:3] != SHORT_RANGE_OFFSETS or prediction.shape[0] < len(offsets):
-                raise ValueError("expected the three ZYX short-range channels before other affinities")
-            affinities = prediction[:len(offsets)]
+                raise ValueError(
+                    "expected the three ZYX short-range channels before other affinities"
+                )
+            affinities = prediction[: len(offsets)]
             if defect is not None:
                 apply_defect_mask_to_affinities(affinities, defect, offsets)
             crossings = _crossings(affinities, core, valid)
             affinities = affinities[(slice(None), *core)]
-            labels, count = _affinity_components(xp, label, affinities, shape, self.affinity_threshold, crossings)
+            labels, count = _affinity_components(
+                xp, label, affinities, shape, self.affinity_threshold, crossings
+            )
             if self.min_physical_volume_nm3 > 0 and count:
                 sizes = xp.bincount(labels.ravel(), minlength=count + 1)
                 remove = sizes * voxel_volume < self.min_physical_volume_nm3
                 remove[0] = False
                 dust = xp.count_nonzero(remove)
                 labels[remove[labels]] = 0
-            cavities = _fill_cavities(xp, label, labels, self.max_cavity_volume_nm3, voxel_volume,
-                                      None if defect is None else defect[core])
+            cavities = _fill_cavities(
+                xp,
+                label,
+                labels,
+                self.max_cavity_volume_nm3,
+                voxel_volume,
+                None if defect is None else defect[core],
+            )
         else:
             continuous = prediction[(slice(None), *core)].astype(xp.float32, copy=False)
             labels = xp.zeros(shape, dtype=xp.uint32)
             if self.extract_organelle_instances:
                 for channel in continuous:
-                    foreground = channel < 0 if self.organelle_kind == "sdf" else channel > self.organelle_threshold
+                    foreground = (
+                        channel < 0
+                        if self.organelle_kind == "sdf"
+                        else channel > self.organelle_threshold
+                    )
                     if defect is not None:
                         foreground &= ~defect[core]
                     foreground &= labels == 0
@@ -453,7 +527,9 @@ class LocalPostProcessor:
                     labels[foreground] = instances[foreground].astype(xp.uint32, copy=False) + count
                     count += n
 
-        device_faces, crossing = _faces(xp, labels, affinities, self.seam_quantile, neighbors, crossings)
+        device_faces, crossing = _faces(
+            xp, labels, affinities, self.seam_quantile, neighbors, crossings
+        )
         coordinates = xp.asarray((*origin, *shape, crossing), dtype=xp.int64)
         quantile = xp.full(1, self.seam_quantile, dtype=xp.float64)
         payload = [labels, coordinates, quantile, *(a for f in device_faces for a in f)]
@@ -463,13 +539,20 @@ class LocalPostProcessor:
         coords = host[1].tolist()
         faces = {}
         for i, name in enumerate(_FACE_NAMES):
-            face_labels, pairs, means, quantiles, samples = host[3 + i * 5:8 + i * 5]
+            face_labels, pairs, means, quantiles, samples = host[3 + i * 5 : 8 + i * 5]
             faces[name] = SeamFace(
-                face_labels, pairs, means, quantiles, bool(coords[6] & (1 << i)),
+                face_labels,
+                pairs,
+                means,
+                quantiles,
+                bool(coords[6] & (1 << i)),
                 samples if samples.size else None,
             )
         packet = SeamPacket(
-            (coords[0], coords[1], coords[2]), (coords[3], coords[4], coords[5]), faces, float(host[2][0]),
+            (coords[0], coords[1], coords[2]),
+            (coords[3], coords[4], coords[5]),
+            faces,
+            float(host[2][0]),
         )
         dense_bytes = len(offsets) * prod(prediction.shape[1:]) * prediction.dtype.itemsize
         payload_bytes = labels.nbytes + packet.nbytes
@@ -477,13 +560,22 @@ class LocalPostProcessor:
         seam_affinity_bytes = sum(face.affinity_nbytes for face in faces.values())
         dust_count, cavity_count = int(dust), int(cavities)
         return LocalPostProcResult(
-            host[0], packet, host[-1] if continuous is not None else None, count - dust_count,
-            dust_count, cavity_count,
+            host[0],
+            packet,
+            host[-1] if continuous is not None else None,
+            count - dust_count,
+            dust_count,
+            cavity_count,
             TransferTelemetry(
-                dense_bytes if xp is not np else 0, labels.nbytes, packet.nbytes,
-                payload_bytes if xp is not np else 0, 0, seam_affinity_bytes,
+                dense_bytes if xp is not np else 0,
+                labels.nbytes,
+                packet.nbytes,
+                payload_bytes if xp is not np else 0,
+                0,
+                seam_affinity_bytes,
                 seam_affinity_bytes if xp is not np else 0,
                 continuous_bytes if xp is not np else 0,
-                (labels.nbytes + dense_bytes + continuous_bytes) / (payload_bytes + continuous_bytes),
+                (labels.nbytes + dense_bytes + continuous_bytes)
+                / (payload_bytes + continuous_bytes),
             ),
         )

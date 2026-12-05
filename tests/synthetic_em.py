@@ -35,23 +35,25 @@ def _spine(labels: NDArray[np.uint64]) -> SpineInfo:
     _, ny, nx = labels.shape
     y, x = int(ny * 0.39), int(nx * 0.44)
     width = 2
-    column = labels[:, y:y + width, x:x + width]
+    column = labels[:, y : y + width, x : x + width]
     shaft = int(np.flatnonzero(np.all(column == 1, axis=(1, 2)))[0])
     start = shaft - 2
     stop = (shaft, y + width, x + width)
     column[start:shaft] = 1
     head_z = start - 1
     rz = min(3.0, max(1.0, start - 1.0))
-    zz, yy, xx = np.ogrid[max(0, head_z - 3):start, y - 4:y + 6, x - 4:x + 6]
+    zz, yy, xx = np.ogrid[max(0, head_z - 3) : start, y - 4 : y + 6, x - 4 : x + 6]
     head = ((zz - head_z) / rz) ** 2 + ((yy - y - 0.5) / 4) ** 2 + ((xx - x - 0.5) / 4) ** 2
-    labels[max(0, head_z - 3):start, y - 4:y + 6, x - 4:x + 6][head <= 1] = 1
+    labels[max(0, head_z - 3) : start, y - 4 : y + 6, x - 4 : x + 6][head <= 1] = 1
     indices = np.indices((2, width, width), dtype=np.intp).reshape(3, -1).T
     indices += (start, y, x)
     return SpineInfo(1, indices, ((start, y, x), stop), width, (head_z, y, x), (shaft, y, x))
 
 
 def _mitochondria(
-    shape: Index3, resolution: Length3, neurites: NDArray[np.uint64],
+    shape: Index3,
+    resolution: Length3,
+    neurites: NDArray[np.uint64],
 ) -> tuple[NDArray[np.float32], NDArray[np.uint64]]:
     dz, dy, dx = resolution
     half_length = 0.075 * shape[2] * dx
@@ -60,7 +62,9 @@ def _mitochondria(
     # Straddle the central chunk faces when the capsule is wide enough to
     # hit samples on both sides; otherwise put its axis on a sampled plane.
     centers = [
-        tuple(n // 2 - (0.5 if step / 2 < radius_limit else 0) for n, step in zip(shape, resolution)),
+        tuple(
+            n // 2 - (0.5 if step / 2 < radius_limit else 0) for n, step in zip(shape, resolution)
+        ),
         (round(0.66 * shape[0]), 0.67 * shape[1], 0.28 * shape[2]),
     ]
     sdf = np.full(shape, truncation_nm, dtype=np.float32)
@@ -137,9 +141,15 @@ def generate_synthetic_em_phantom(
     raw -= membrane
     defects = np.zeros(shape, dtype=np.bool_)
     if include_defect:
-        defects[nz // 4:nz // 4 + 1, 3 * ny // 4:3 * ny // 4 + 2, nx // 5:4 * nx // 5] = True
+        defects[nz // 4 : nz // 4 + 1, 3 * ny // 4 : 3 * ny // 4 + 2, nx // 5 : 4 * nx // 5] = True
         raw[defects] *= 0.45
     return SyntheticEMPhantom(
-        np.clip(raw, 0, 255).astype(np.uint8), neurites, affinities, spine, sdf, organelles,
-        defects, (32, 128, 128),
+        np.clip(raw, 0, 255).astype(np.uint8),
+        neurites,
+        affinities,
+        spine,
+        sdf,
+        organelles,
+        defects,
+        (32, 128, 128),
     )
