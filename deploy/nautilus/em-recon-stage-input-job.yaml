@@ -1,0 +1,55 @@
+# Set the same image digest and run metadata on all three pipeline Jobs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: em-recon-stage-input
+  namespace: syndb
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      imagePullSecrets: [{ name: dockerhub-credentials }]
+      containers:
+        - name: stage-input
+          image: docker.io/caniko/em-recon@sha256:REPLACE_WITH_IMAGE_DIGEST
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              em-recon stage-input --source-kind "$SOURCE_KIND" --source "$SOURCE" \
+                --output-dir "/shared/$RUN_ID/input" --voxel-size-nm "$VOXEL_SIZE_NM" \
+                --dataset-id "$DATASET_ID" --run-id "$RUN_ID" --revision "$REVISION"
+              em-recon fingerprint-tree --path "/shared/$RUN_ID/input" > /dev/termination-log
+          env:
+            - { name: RUN_ID, value: REPLACE_WITH_UNIQUE_RUN_ID }
+            - { name: DATASET_ID, value: REPLACE_WITH_DATASET_ID }
+            - { name: REVISION, value: REPLACE_WITH_SOURCE_REVISION }
+            - { name: SOURCE_KIND, value: empiar-ftp }
+            - {
+                name: SOURCE,
+                value: REPLACE_WITH_TIFF_STACK_URL_OR_SHARED_PATH,
+              }
+            - { name: VOXEL_SIZE_NM, value: "8,8,8" }
+            - {
+                name: S3_ENDPOINT_URL,
+                value: "http://rook-ceph-rgw-nautiluss3.rook",
+              }
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: syndb-api-secrets, key: s3_access_key_id }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: syndb-api-secrets, key: s3_secret_key }
+          resources:
+            requests: { cpu: 3500m, memory: 14Gi, ephemeral-storage: 3500Mi }
+            limits: { cpu: "4", memory: 16Gi, ephemeral-storage: 4Gi }
+          volumeMounts:
+            - { name: shared, mountPath: /shared }
+      volumes:
+        - name: shared
+          persistentVolumeClaim:
+            claimName: em-recon-shared-rwx

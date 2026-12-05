@@ -463,11 +463,10 @@ def test_directory_fingerprint_is_path_sensitive_and_deterministic(tmp_path: Pat
     second.mkdir()
     (first / "b").write_bytes(b"abc")
     (first / "a").write_bytes(b"xy")
-    expected = blake3()
-    for name, body in [(b"a", b"xy"), (b"b", b"abc")]:
-        expected.update(len(name).to_bytes(8, "little") + name)
-        expected.update(len(body).to_bytes(8, "little") + blake3(body).digest())
-        (second / name.decode()).write_bytes(body)
+    expected = blake3(b"em-recon-tree-v1\n")
+    for name, body in [("a", b"xy"), ("b", b"abc")]:
+        expected.update(f"{name}\0{len(body)}\0{blake3(body).hexdigest()}\n".encode())
+        (second / name).write_bytes(body)
     assert (
         compute_directory_blake3(first) == compute_directory_blake3(second) == expected.hexdigest()
     )

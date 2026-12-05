@@ -1,0 +1,98 @@
+# Project-owned publication; Simit's nix-builds.yaml remains build-only.
+name: Publish Docker Hub images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional v-prefixed release tag (e.g. v0.2.0) to also publish from main
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  credentials:
+    if: github.ref == 'refs/heads/main'
+    environment: dockerhub-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.registry.outputs.enabled }}
+    steps:
+      - id: registry
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_PAT: ${{ secrets.DOCKERHUB_PAT }}
+        run: |
+          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_PAT" ]]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Docker Hub publishing skipped: dockerhub-release environment credentials are not configured'
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: credentials
+    if: github.ref == 'refs/heads/main' && needs.credentials.outputs.enabled == 'true'
+    environment: dockerhub-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        variant: [cpu, cuda]
+    env:
+      IMAGE: docker.io/caniko/em-recon
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        if: matrix.variant == 'cpu'
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+
+      - name: Build CPU image
+        if: matrix.variant == 'cpu'
+        run: |
+          git config --global --add url.https://github.com/.insteadOf ssh://git@github.com/
+          git config --global --add url.https://github.com/.insteadOf git@github.com:
+          archive=$(nix build --no-link --print-out-paths .#oci-em-recon)
+          docker load --input "$archive"
+          docker tag ghcr.io/caniko/em-recon:cpu "$IMAGE:$VARIANT-$GITHUB_SHA"
+
+      - name: Build CUDA image
+        if: matrix.variant == 'cuda'
+        run: docker build --file deploy/Dockerfile.cuda --tag "$IMAGE:$VARIANT-$GITHUB_SHA" .
+
+      - name: Push image
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_PAT: ${{ secrets.DOCKERHUB_PAT }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$DOCKERHUB_PAT" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
+          trap 'docker logout docker.io' EXIT
+          image="$IMAGE:$VARIANT-$GITHUB_SHA"
+          docker push "$image"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            if [[ ! "$RELEASE_TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+              echo "Invalid release_tag: $RELEASE_TAG" >&2
+              exit 1
+            fi
+            release="$IMAGE:$VARIANT-$RELEASE_TAG"
+            docker tag "$image" "$release"
+            docker push "$release"
+          fi
+          docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' >> "$GITHUB_STEP_SUMMARY"

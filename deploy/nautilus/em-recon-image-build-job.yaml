@@ -1,0 +1,48 @@
+# Set GIT_REF, GIT_SHA and SHORT_SHA before submitting. Read the resulting
+# container termination message to pin the stage, indexed and finalize Jobs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: em-recon-image-build
+  namespace: syndb
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 7200
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      containers:
+        - name: kaniko
+          image: gcr.io/kaniko-project/executor:v1.23.2
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - { name: GIT_REF, value: refs/heads/main }
+            - { name: GIT_SHA, value: REPLACE_WITH_FULL_COMMIT_SHA }
+            - { name: SHORT_SHA, value: REPLACE_WITH_SHORT_COMMIT_SHA }
+          args:
+            - --context=git://github.com/caniko/em_recon.git#$(GIT_REF)#$(GIT_SHA)
+            - --dockerfile=deploy/Dockerfile.cuda
+            - --destination=docker.io/caniko/em-recon:cuda-$(SHORT_SHA)
+            - --snapshot-mode=redo
+            - --single-snapshot
+            - --compressed-caching=false
+            - --digest-file=/dev/termination-log
+          resources:
+            requests: { cpu: "5", memory: 28Gi, ephemeral-storage: 34Gi }
+            limits: { cpu: "6", memory: 32Gi, ephemeral-storage: 40Gi }
+          volumeMounts:
+            - name: registry
+              mountPath: /kaniko/.docker/config.json
+              subPath: .dockerconfigjson
+              readOnly: true
+      volumes:
+        - name: registry
+          secret:
+            secretName: dockerhub-push
