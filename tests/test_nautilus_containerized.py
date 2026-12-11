@@ -1,12 +1,14 @@
 """CPU-sized qualification of the Nautilus CLI, artifact contract and job templates."""
 
-from json import loads
+from json import dumps, loads
 from pathlib import Path
 from sys import modules
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
+import tensorstore as ts
 import yaml
 from blake3 import blake3
 from tifffile import imwrite
@@ -80,6 +82,83 @@ def test_stage_tiff_and_zarr_round_trip(tmp_path: Path) -> None:
         assert group["attributes"]["ome"]["version"] == "0.5"
         array = loads((root / "0/zarr.json").read_text())
         assert array["codecs"][0]["name"] == "sharding_indexed"
+
+
+def _write_tczyx(root: Path, version: str, values: np.ndarray) -> None:
+    root.mkdir()
+    axes = list("tczyx")
+    multiscale = {
+        "axes": [
+            {"name": name, "type": axis_type}
+            for name, axis_type in zip(
+                axes, ("time", "channel", "space", "space", "space"), strict=True
+            )
+        ],
+        "datasets": [
+            {
+                "path": "0",
+                "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 8, 5, 5]}],
+            }
+        ],
+    }
+    metadata: dict[str, object]
+    if version == "0.4":
+        (root / ".zgroup").write_text(dumps({"zarr_format": 2}))
+        (root / ".zattrs").write_text(dumps({"multiscales": [multiscale | {"version": version}]}))
+        driver = "zarr"
+        metadata = {"shape": values.shape, "chunks": values.shape, "dtype": "<u2"}
+    else:
+        ome = {"version": version, "multiscales": [multiscale]}
+        (root / "zarr.json").write_text(
+            dumps({"zarr_format": 3, "node_type": "group", "attributes": {"ome": ome}})
+        )
+        driver = "zarr3"
+        metadata = {"shape": values.shape, "data_type": "uint16", "dimension_names": axes}
+    array = ts.open(
+        {
+            "driver": driver,
+            "kvstore": {"driver": "file", "path": f"{root / '0'}/"},
+            "metadata": metadata,
+        },
+        create=True,
+    ).result()
+    array.write(values).result()
+
+
+@pytest.mark.parametrize("version", ["0.4", "0.5"])
+def test_stage_single_timepoint_tczyx(tmp_path: Path, version: str) -> None:
+    source = tmp_path / "dauer_E2.zarr"
+    voxels = np.arange(60, dtype=np.uint16).reshape(1, 1, 3, 4, 5)
+    _write_tczyx(source, version, voxels)
+    output = tmp_path / "staged"
+    spacing = (8.0, 5.0, 5.0)
+    receipt = stage_input("zarr", str(source), output, spacing)
+    store = VolumeStore.open(output)
+    assert receipt["shape"] == [1, 3, 4, 5]
+    assert (store.array_shape, store.shape, store.resolution_nm) == (
+        (1, 3, 4, 5),
+        (3, 4, 5),
+        spacing,
+    )
+    np.testing.assert_array_equal(store.read_region((0, 0, 0), store.shape), voxels[0])
+
+
+@pytest.mark.parametrize("version", ["0.4", "0.5"])
+def test_stage_rejects_multiple_timepoints(tmp_path: Path, version: str) -> None:
+    source = tmp_path / "time_series.zarr"
+    _write_tczyx(source, version, np.zeros((2, 1, 3, 4, 5), dtype=np.uint16))
+    output = tmp_path / "staged"
+    with pytest.raises(ValueError, match="requires T=1, got T=2"):
+        stage_input("zarr", str(source), output, _SPACING)
+    assert not output.exists()
+
+
+def test_stage_requires_extracted_ome_zarr(tmp_path: Path) -> None:
+    source = tmp_path / "dauer_E2.zarr.zip"
+    with ZipFile(source, "w"):
+        pass
+    with pytest.raises(ValueError, match="extract the ZIP archive and pass the OME-Zarr directory"):
+        stage_input("zarr", str(source), tmp_path / "staged", _SPACING)
 
 
 @pytest.fixture
@@ -233,7 +312,7 @@ def test_nautilus_manifests() -> None:
         assert parsed.hardware.device == "cuda" and parsed.io.sharded
 
     images = set()
-    for name in ("stage-input", "indexed", "finalize", "train-organelle"):
+    for name in ("stage-input", "indexed", "finalize", "train-organelle", "extract-instances"):
         doc = docs[f"em-recon-{name}-job"]
         assert doc["apiVersion"] == "batch/v1" and doc["kind"] == "Job"
         pod = doc["spec"]["template"]["spec"]

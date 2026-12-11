@@ -71,6 +71,26 @@ ZYX volume with the original physical coordinates. Run connected components
 across the whole volume, or reconcile IDs across chunk faces. Touching
 mitochondria can merge; validate these labels before handing them off.
 
+```sh
+em-recon extract-instances --input-release continuous-release --output-store instance-release \
+  --channel 0 --min-voxels 64 --emit-syndb-manifest syndb-handoff.json
+```
+
+By default, logits ≥ 0 and SDF ≤ 0 are foreground. Use `--threshold` to tune
+the cutoff, `--sdf-inside positive` for the opposite SDF sign, and
+`--connectivity` to select 6, 18, or 26 neighbors. `--gt` accepts an aligned
+scalar OME-Zarr or ZYX TIFF label volume and reports binary Dice and IoU after
+filtering; TIFF alignment is the caller's responsibility.
+
+The new release holds `segmentation/`, `instance-summary.json`, and
+`release-manifest.json` (the SynDB handoff schema). The source is not modified.
+On Nautilus, use the [CPU extraction Job](deploy/nautilus/em-recon-extract-instances-job.yaml)
+after the continuous release is ready. Set a distinct `INSTANCE_RUN_ID` and
+size memory for global labeling (at least 9 bytes per voxel plus component
+tables) and scratch for the source release. The Job verifies the source
+fingerprint and writes the derived release's `.ready` only after verifying
+the uploaded objects.
+
 ### Train on Nautilus
 
 Pin the protected-main CUDA image digest and set a unique Job name and
@@ -94,6 +114,7 @@ Use the same organelle preset in the finalizer and point its `--layer-uri` at
 
 1. Publish the CUDA image with [the Docker Hub workflow](.github/workflows/docker-publish.yaml) or submit [the Kaniko Job](deploy/nautilus/em-recon-image-build-job.yaml) with the full source commit and its short SHA. Use the resulting `sha256:…` to pin **all three** pipeline Jobs.
 2. Apply [the RWX claim](deploy/nautilus/em-recon-pvc.yaml) and [config presets](deploy/nautilus/em-recon-configmap.yaml). Give each run a unique `RUN_ID`. Submit [stage-input](deploy/nautilus/em-recon-stage-input-job.yaml) with the dataset, revision and Z,Y,X spacing. Supply a directory of TIFFs, a public EMPIAR TIFF or stack-directory URL, or an OME-Zarr store. The stage writes `/shared/$RUN_ID/input` and reports its BLAKE3 fingerprint in the container termination message.
+   For OME-Zarr 0.4 or 0.5, `TCZYX` input must have exactly one time point. Staging drops `T` and keeps `C`. Extract `.zarr.zip` archives first and pass the extracted store directory.
 3. Pass that fingerprint to [the GPU Indexed Job](deploy/nautilus/em-recon-indexed-job.yaml) and to [the CPU finalizer](deploy/nautilus/em-recon-finalize-job.yaml). Keep the run metadata, config preset and model revision identical. GPU pods read the staged input on RWX and write per-chunk checkpoints; they download only the model into pod scratch. The 36 GiB memory limit includes the 8 GiB `/dev/shm` tmpfs.
 4. Submit the finalizer after all indexes succeed. `--finalize-only` needs the model's revision but not the weights. The finalizer merges into `/shared/$RUN_ID/release`, reuses that output on upload retries, and checks every remote object's name, size and BLAKE3 before writing `.ready` to `s3://syndb-etl/em-recon-releases/$DATASET_ID/$RUN_ID/`. Hand off the run ID and release fingerprint from the finalizer's termination message. Use a new run ID rather than modifying a published prefix.
 

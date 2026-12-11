@@ -308,6 +308,15 @@ class VolumeStore:
     def read_region(self, origin_zyx: Index3, shape_zyx: Index3) -> Array:
         return self._read(self._channel_prefix + self._region(origin_zyx, shape_zyx))
 
+    def read_channel(self, channel: int, origin_zyx: Index3, shape_zyx: Index3) -> Array:
+        """Read a scalar ZYX region without loading other channels."""
+        region = self._region(origin_zyx, shape_zyx)
+        if not 0 <= channel < (self.array_shape[0] if self._channel_prefix else 1):
+            raise ValueError(f"channel {channel} is outside volume shape {self.array_shape}")
+        if not self._channel_prefix:
+            return self._read(region)
+        return self._array[(channel, *region)].read().result()
+
     def write_region(self, origin_zyx: Index3, data: Array) -> None:
         if data.ndim != len(self.array_shape) or data.shape[:-3] != self.array_shape[:-3]:
             raise ValueError(f"data axes/channels do not match volume shape {self.array_shape}")
