@@ -107,7 +107,8 @@ def _stage_tiffs(source: Path, output: Path, spacing: Length3) -> VolumeStore:
     return store
 
 
-def _stage_zarr(source: Path, output: Path, spacing: Length3) -> VolumeStore:
+def open_ome_array(source: Path, *, require_zero_translation: bool = False) -> ts.TensorStore:
+    """Open the first OME-NGFF 0.4/0.5 level in ZYX or CZYX order."""
     source = source.resolve()
     v3 = (source / "zarr.json").is_file()
     root = loads((source / ("zarr.json" if v3 else ".zattrs")).read_text())
@@ -118,14 +119,15 @@ def _stage_zarr(source: Path, output: Path, spacing: Length3) -> VolumeStore:
     (multiscale,) = ome["multiscales"]
     axes = tuple(axis["name"] for axis in multiscale["axes"])
     if axes not in (tuple("zyx"), tuple("czyx")):
-        raise ValueError("staging requires ZYX or CZYX OME-Zarr axes")
+        raise ValueError("expected ZYX or CZYX OME-Zarr axes")
     dataset = multiscale["datasets"][0]
-    for metadata in (multiscale, dataset):
-        if any(
-            t["type"] != "scale" and (t["type"] != "translation" or any(t["translation"]))
-            for t in metadata.get("coordinateTransformations", ())
-        ):
-            raise ValueError("staging requires OME-Zarr with zero translation")
+    if require_zero_translation:
+        for metadata in (multiscale, dataset):
+            if any(
+                t["type"] != "scale" and (t["type"] != "translation" or any(t["translation"]))
+                for t in metadata.get("coordinateTransformations", ())
+            ):
+                raise ValueError("staging requires OME-Zarr with zero translation")
     level = (source / dataset["path"]).resolve()
     if not level.is_relative_to(source) or level == source:
         raise ValueError("OME array path must be inside the dataset")
@@ -134,6 +136,11 @@ def _stage_zarr(source: Path, output: Path, spacing: Length3) -> VolumeStore:
     ).result()
     if array.ndim != len(axes) or (v3 and any(array.domain.labels) and array.domain.labels != axes):
         raise ValueError("Zarr dimensions must match OME axes")
+    return array
+
+
+def _stage_zarr(source: Path, output: Path, spacing: Length3) -> VolumeStore:
+    array = open_ome_array(source, require_zero_translation=True)
     io = IOConfig()
     store = VolumeStore.create(
         output, array.shape, array.dtype.numpy_dtype, resolution_nm=spacing, io=io

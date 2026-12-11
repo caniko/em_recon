@@ -10,6 +10,16 @@ data:
       voxel_offset: [0, 0, 0]
     hardware:
       device: cuda
+  fibsem_5nm_isotropic.yaml: |
+    anisotropy:
+      voxel_resolution_nm: [5.0, 5.0, 5.0]
+      voxel_offset: [0, 0, 0]
+    segmentation:
+      mode: organelle_continuous
+      organelle_kind: logits
+      organelle_channels: 1
+    hardware:
+      device: cuda
   sstem_anisotropic.yaml: |
     anisotropy:
       voxel_resolution_nm: [40.0, 4.0, 4.0]

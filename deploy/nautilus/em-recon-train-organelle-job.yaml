@@ -1,0 +1,143 @@
+# Pin the protected-main CUDA image digest and give each model run a unique name and ID.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: em-recon-train-organelle
+  namespace: syndb
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 86400
+  template:
+    spec:
+      priorityClassName: opportunistic
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      imagePullSecrets: [{ name: dockerhub-credentials }]
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nvidia.com/gpu.memory
+                    operator: Gt
+                    values: ["15000"]
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: nvidia.com/gpu.product
+                    operator: In
+                    values:
+                      [
+                        NVIDIA-A100-SXM4-80GB,
+                        NVIDIA-A100-80GB-PCIe,
+                        NVIDIA-L40S,
+                        NVIDIA-RTX-A6000,
+                        NVIDIA-A40,
+                        NVIDIA-GeForce-RTX-4090,
+                        NVIDIA-GeForce-RTX-3090,
+                      ]
+      containers:
+        - name: train
+          image: docker.io/caniko/em-recon@sha256:REPLACE_WITH_IMAGE_DIGEST
+          terminationMessagePolicy: FallbackToLogsOnError
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              case "$MODEL_RUN_ID" in
+                [!a-z0-9]*|*[!a-z0-9._-]*|'') echo 'Set a unique MODEL_RUN_ID' >&2; exit 1 ;;
+              esac
+              output="/shared/models/$MODEL_RUN_ID/artifacts"
+
+              fetch() {
+                uri=$1
+                dest=$2
+                case "$uri" in
+                  https://*.tif|https://*.tiff)
+                    curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 \
+                      --proto '=https' --proto-redir '=https' --output "$dest" -- "$uri"
+                    ;;
+                  s3://*/)
+                    mkdir "$dest"
+                    s5cmd --endpoint-url "$S3_ENDPOINT_URL" cp "${uri}*" "$dest/"
+                    ;;
+                  s3://*.tif|s3://*.tiff)
+                    s5cmd --endpoint-url "$S3_ENDPOINT_URL" cp --raw "$uri" "$dest"
+                    ;;
+                  *) echo 'Use an HTTPS TIFF, S3 TIFF, or S3 directory URI ending in /' >&2; return 1 ;;
+                esac
+              }
+
+              # A retry after training completed reuses the atomic export on RWX.
+              if [ ! -d "$output" ]; then
+                fetch "$RAW_SOURCE" /scratch/raw.tif
+                fetch "$LABELS_SOURCE" /scratch/labels.tif
+                set --
+                if [ -n "$UNKNOWN_SENTINEL" ]; then
+                  set -- --unknown-sentinel "$UNKNOWN_SENTINEL"
+                fi
+                em-recon train-organelle --device cuda --raw /scratch/raw.tif \
+                  --labels /scratch/labels.tif --output-dir "$output" \
+                  --dataset-id "$DATASET_ID" --revision "$DATASET_REVISION" --license "$DATA_LICENSE" \
+                  --raw-source "$RAW_SOURCE" --labels-source "$LABELS_SOURCE" \
+                  --patch-shape "$PATCH_SHAPE" --split-axis "$SPLIT_AXIS" --val-fraction "$VAL_FRACTION" \
+                  --epochs "$EPOCHS" --steps-per-epoch "$STEPS_PER_EPOCH" --seed "$SEED" "$@"
+              fi
+              ready=$(em-recon publish-model --path "$output" --endpoint-url "$S3_ENDPOINT_URL" \
+                --destination "s3://syndb-etl/models/$MODEL_RUN_ID/")
+              printf '%s\n' "$ready" > /dev/termination-log
+              printf '%s\n' "$ready"
+          env:
+            - { name: MODEL_RUN_ID, value: REPLACE_WITH_UNIQUE_RUN_ID }
+            - { name: DATASET_ID, value: EMPIAR-10982/lucchi_pp }
+            - { name: DATASET_REVISION, value: "10.6019/EMPIAR-10982" }
+            - { name: DATA_LICENSE, value: CC0-1.0 }
+            - name: RAW_SOURCE
+              value: https://ftp.ebi.ac.uk/empiar/world_availability/10982/data/mito_benchmarks/lucchi_pp/lucchi_pp_em.tif
+            - name: LABELS_SOURCE
+              value: https://ftp.ebi.ac.uk/empiar/world_availability/10982/data/mito_benchmarks/lucchi_pp/lucchi_pp_mito.tif
+            - { name: UNKNOWN_SENTINEL, value: "" }
+            - { name: PATCH_SHAPE, value: "16,64,64" }
+            - { name: SPLIT_AXIS, value: z }
+            - { name: VAL_FRACTION, value: "0.2" }
+            - { name: EPOCHS, value: "30" }
+            - { name: STEPS_PER_EPOCH, value: "128" }
+            - { name: SEED, value: "0" }
+            - { name: TMPDIR, value: /scratch }
+            - { name: OMP_NUM_THREADS, value: "5" }
+            - name: S3_ENDPOINT_URL
+              value: http://rook-ceph-rgw-nautiluss3.rook
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: syndb-api-secrets, key: s3_access_key_id }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: syndb-api-secrets, key: s3_secret_key }
+          resources:
+            requests:
+              cpu: "5"
+              memory: 30Gi
+              ephemeral-storage: 30Gi
+              nvidia.com/gpu: "1"
+            limits:
+              cpu: "6"
+              memory: 36Gi # 28 GiB process + up to 8 GiB dshm.
+              ephemeral-storage: 36Gi
+              nvidia.com/gpu: "1"
+          volumeMounts:
+            - { name: shared, mountPath: /shared }
+            - { name: scratch, mountPath: /scratch }
+            - { name: dshm, mountPath: /dev/shm }
+      volumes:
+        - name: shared
+          persistentVolumeClaim:
+            claimName: em-recon-shared-rwx
+        - name: scratch
+          emptyDir:
+            sizeLimit: 30Gi
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Gi

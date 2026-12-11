@@ -34,6 +34,62 @@ Set `segmentation.model_window_shape` independently of the I/O chunk size to ble
 
 The benchmark uses a fixed CPU phantom by default. Supply `--input-store` and `--model` to benchmark a trained model on the configured device. PCIe accounting covers the explicitly transferred model inputs, blending weights and compact postprocessing results; it excludes model load and scalar device synchronization. Peak VRAM is PyTorch's allocated peak, not total device/RMM consumption.
 
+## Train an organelle model
+
+Install a compatible PyTorch wheel, then pass aligned scalar ZYX raw EM and label volumes:
+
+```sh
+em-recon train-organelle --device cpu --raw raw.tif --labels labels.ome.zarr \
+  --dataset-id example --revision v1 --license CC-BY-4.0 \
+  --unknown-sentinel 255 --patch-shape 16,64,64 --output-dir model-run
+```
+
+Inputs can be OME-Zarr v2/v3 (first level), TIFF volumes, or directories of
+scalar TIFF planes in natural filename order. Unsigned raw data is scaled by
+its dtype maximum, as in inference; floats must already be in `[0, 1]`.
+Label `0` is background and positive IDs are foreground. Set
+`--unknown-sentinel` only when that ID is unlabeled; it is excluded from
+BCE, Dice and IoU. The last `--val-fraction` of `--split-axis` is held out
+before patches are sampled; it must contain labeled foreground. Validation
+counts each held-out voxel once. `--seed` controls initialization and patch
+sampling; CUDA AMP is not guaranteed bitwise reproducible.
+
+The output contains the best validation-Dice `model.pt` and
+`train-receipt.json` with dataset provenance, settings, held-out Dice/IoU and
+the raw BLAKE3 of the weights. Pass `model.pt` directly to `run --model` with
+`segmentation.mode: organelle_continuous`, `organelle_kind: logits` and
+`organelle_channels: 1`. Use `configs/fibsem_5nm_isotropic.yaml` for the
+5 × 5 × 5 nm ZYX grid of EMPIAR-12675; it is an inference preset, not the
+training data.
+
+For SynDB instance handoff, threshold the single prediction channel at a tuned
+probability cutoff (0.5 corresponds to logits ≥ 0), run 3D 6-connected
+components (`scipy.ndimage.label`), and remove components smaller than a
+chosen minimum voxel count (`numpy.bincount` on the component IDs). Keep
+background as zero and store surviving IDs as unsigned integers in a scalar
+ZYX volume with the original physical coordinates. Run connected components
+across the whole volume, or reconcile IDs across chunk faces. Touching
+mitochondria can merge; validate these labels before handing them off.
+
+### Train on Nautilus
+
+Pin the protected-main CUDA image digest and set a unique Job name and
+`MODEL_RUN_ID` in [the training Job](deploy/nautilus/em-recon-train-organelle-job.yaml).
+Use the [shared PVC](deploy/nautilus/em-recon-pvc.yaml). The Job downloads the
+[CC0 Lucchi++ TIFF pair](https://www.ebi.ac.uk/empiar/EMPIAR-10982/) in the pod.
+To use other data, set `RAW_SOURCE`, `LABELS_SOURCE`, and their dataset
+metadata. Sources can be HTTPS/S3 TIFF objects or S3 prefixes ending in `/`
+that contain a TIFF stack or an OME-Zarr root. Set `UNKNOWN_SENTINEL` if needed.
+After training, retries reuse the export on `/shared`; use a new run ID for
+any change to inputs, settings or image.
+
+The Job uploads `model.pt` and `train-receipt.json` under
+`s3://syndb-etl/models/$MODEL_RUN_ID/`, checks both objects by BLAKE3 and
+writes `.ready` last. Wait for Job success. Pass the published model URI and
+the marker's `model_blake3` as `MODEL_URI` and `MODEL_BLAKE3` in the Indexed Job.
+Use the same organelle preset in the finalizer and point its `--layer-uri` at
+`${destination}continuous`, not `${destination}segmentation`.
+
 ## Indexed jobs on Nautilus
 
 1. Publish the CUDA image with [the Docker Hub workflow](.github/workflows/docker-publish.yaml) or submit [the Kaniko Job](deploy/nautilus/em-recon-image-build-job.yaml) with the full source commit and its short SHA. Use the resulting `sha256:…` to pin **all three** pipeline Jobs.

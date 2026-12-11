@@ -1,0 +1,8 @@
+# EMPIAR-12675, 5 nm isotropic, with a train-organelle checkpoint.
+anisotropy:
+  voxel_resolution_nm: [5.0, 5.0, 5.0]
+  voxel_offset: [0, 0, 0]
+segmentation:
+  mode: organelle_continuous
+  organelle_kind: logits
+  organelle_channels: 1

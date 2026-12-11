@@ -227,13 +227,13 @@ def test_nautilus_manifests() -> None:
     assert pvc["spec"]["resources"]["requests"]["storage"] == "500Gi"
     config = docs["em-recon-configmap"]
     assert config["kind"] == "ConfigMap"
-    assert set(config["data"]) == {"fibsem_isotropic.yaml", "sstem_anisotropic.yaml"}
+    assert {"fibsem_isotropic.yaml", "sstem_anisotropic.yaml"} <= config["data"].keys()
     for body in config["data"].values():
         parsed = PipelineConfig.model_validate(yaml.safe_load(body))
         assert parsed.hardware.device == "cuda" and parsed.io.sharded
 
     images = set()
-    for name in ("stage-input", "indexed", "finalize"):
+    for name in ("stage-input", "indexed", "finalize", "train-organelle"):
         doc = docs[f"em-recon-{name}-job"]
         assert doc["apiVersion"] == "batch/v1" and doc["kind"] == "Job"
         pod = doc["spec"]["template"]["spec"]
@@ -260,6 +260,11 @@ def test_nautilus_manifests() -> None:
             assert "--chunks-only" in script and '"/shared/$RUN_ID/input"' in script
             assert ' --input-fingerprint "$INPUT_TREE_BLAKE3"' in script
             assert env["JOB_COMPLETION_COUNT"]["value"] == str(doc["spec"]["completions"])
+        if name == "train-organelle":
+            assert pod["priorityClassName"] == "opportunistic"
+            volumes = {volume["name"]: volume for volume in pod["volumes"]}
+            assert volumes["dshm"]["emptyDir"] == {"medium": "Memory", "sizeLimit": "8Gi"}
+        if name in {"indexed", "train-organelle"}:
             node_affinity = pod["affinity"]["nodeAffinity"]
             required = node_affinity["requiredDuringSchedulingIgnoredDuringExecution"]
             assert required["nodeSelectorTerms"][0]["matchExpressions"][0] == {
