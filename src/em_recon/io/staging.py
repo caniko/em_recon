@@ -108,7 +108,9 @@ def _stage_tiffs(source: Path, output: Path, spacing: Length3) -> VolumeStore:
 
 
 def open_ome_array(source: Path, *, require_zero_translation: bool = False) -> ts.TensorStore:
-    """Open the first OME-NGFF 0.4/0.5 level in ZYX or CZYX order."""
+    """Open the first OME-NGFF 0.4/0.5 level, dropping a singleton time axis."""
+    if source.suffix.lower() == ".zip" and source.is_file():
+        raise ValueError(f"extract the ZIP archive and pass the OME-Zarr directory: {source}")
     source = source.resolve()
     v3 = (source / "zarr.json").is_file()
     root = loads((source / ("zarr.json" if v3 else ".zattrs")).read_text())
@@ -118,8 +120,8 @@ def open_ome_array(source: Path, *, require_zero_translation: bool = False) -> t
         raise ValueError("expected OME-NGFF 0.4 or 0.5")
     (multiscale,) = ome["multiscales"]
     axes = tuple(axis["name"] for axis in multiscale["axes"])
-    if axes not in (tuple("zyx"), tuple("czyx")):
-        raise ValueError("expected ZYX or CZYX OME-Zarr axes")
+    if axes not in (tuple("zyx"), tuple("czyx"), tuple("tczyx")):
+        raise ValueError("expected ZYX, CZYX or TCZYX OME-Zarr axes")
     dataset = multiscale["datasets"][0]
     if require_zero_translation:
         for metadata in (multiscale, dataset):
@@ -136,6 +138,10 @@ def open_ome_array(source: Path, *, require_zero_translation: bool = False) -> t
     ).result()
     if array.ndim != len(axes) or (v3 and any(array.domain.labels) and array.domain.labels != axes):
         raise ValueError("Zarr dimensions must match OME axes")
+    if axes == tuple("tczyx"):
+        if array.shape[0] != 1:
+            raise ValueError(f"TCZYX OME-Zarr requires T=1, got T={array.shape[0]}")
+        return array[0]
     return array
 
 
