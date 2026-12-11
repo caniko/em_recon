@@ -54,14 +54,20 @@ spec:
           env:
             - { name: DATASET_ID, value: REPLACE_WITH_DATASET_ID }
             - { name: RUN_ID, value: REPLACE_WITH_FINALIZED_CONTINUOUS_RUN_ID }
-            - { name: INSTANCE_RUN_ID, value: REPLACE_WITH_UNIQUE_INSTANCE_RUN_ID }
+            - {
+                name: INSTANCE_RUN_ID,
+                value: REPLACE_WITH_UNIQUE_INSTANCE_RUN_ID,
+              }
             - { name: CHANNEL, value: "0" }
             - { name: THRESHOLD, value: "0.0" }
             - { name: CONNECTIVITY, value: "6" }
             - { name: MIN_VOXELS, value: "64" }
             - { name: SDF_INSIDE, value: negative }
             - { name: TMPDIR, value: /scratch }
-            - { name: S3_ENDPOINT_URL, value: http://rook-ceph-rgw-nautiluss3.rook }
+            - {
+                name: S3_ENDPOINT_URL,
+                value: http://rook-ceph-rgw-nautiluss3.rook,
+              }
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef: { name: syndb-api-secrets, key: s3_access_key_id }
