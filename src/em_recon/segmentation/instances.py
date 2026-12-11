@@ -177,7 +177,7 @@ def extract_instances(
             source_manifest.total_bytes,
         ):
             raise ValueError("continuous store does not match its release manifest")
-    field = VolumeStore.open(continuous, format="zarr3")
+    field = VolumeStore.open(continuous)
     kind = loads((continuous / "field.json").read_text())["field_kind"]
     if kind not in {"logits", "sdf"} or field.dtype != np.float32:
         raise ValueError("continuous store must contain float32 logits or SDF")

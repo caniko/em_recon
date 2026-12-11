@@ -10,7 +10,7 @@ from numpy.typing import NDArray
 from tifffile import imwrite
 from typer.testing import CliRunner
 
-from em_recon.config import IOConfig
+from em_recon.config import IOConfig, StorageFormat
 from em_recon.io.manifest import ReleaseManifest, file_fingerprint, tree_fingerprint
 from em_recon.io.store import VolumeStore
 from em_recon.orchestration.cli import app
@@ -20,8 +20,14 @@ _SPACING = (10.0, 20.0, 30.0)
 _OFFSET = (-3, 5, 9)
 
 
-def _release(root: Path, values: NDArray[np.float32], kind: str = "logits") -> Path:
-    io = IOConfig(chunk_shape=(4, 8, 8), shard_shape=(8, 16, 16))
+def _release(
+    root: Path,
+    values: NDArray[np.float32],
+    kind: str = "logits",
+    *,
+    format: StorageFormat = "zarr3",
+) -> Path:
+    io = IOConfig(format=format, chunk_shape=(4, 8, 8), shard_shape=(8, 16, 16))
     store = VolumeStore.create(
         root / "continuous",
         values.shape,
@@ -122,6 +128,23 @@ def test_two_spheres_with_syn_db_handoff(tmp_path: Path) -> None:
     assert tree_fingerprint(source).tree_blake3 == before
     assert _invoke(source, output, *args) == report
     assert loads((output / "release_fingerprint.json").read_text()) == receipt
+
+
+def test_precomputed_continuous_release(tmp_path: Path) -> None:
+    values = np.array([[[1, 1, -1, 1]]], dtype=np.float32)
+    source = _release(tmp_path / "source", values, format="precomputed")
+    output = tmp_path / "instances"
+    _invoke(source, output, "--min-voxels", "1")
+
+    labels = VolumeStore.open(output / "segmentation")
+    assert labels.dtype == np.uint32
+    assert (labels.shape, labels.resolution_nm, labels.voxel_offset) == (
+        values.shape,
+        _SPACING,
+        _OFFSET,
+    )
+    np.testing.assert_array_equal(labels.read_region((0, 0, 0), labels.shape), [[[1, 1, 0, 2]]])
+    assert loads((labels.path / "zarr.json").read_text())["attributes"]["ome"]["version"] == "0.5"
 
 
 def test_corrupt_source_does_not_create_release(tmp_path: Path) -> None:
