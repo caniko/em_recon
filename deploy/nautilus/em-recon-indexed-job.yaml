@@ -1,4 +1,6 @@
 # Submit after the stage-input Job succeeds. Use the same image digest for all three Jobs.
+# Omit priorityClassName for Nautilus standard (non-opportunistic) priority.
+# Set priorityClassName: opportunistic only for work that can tolerate preemption.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -8,7 +10,7 @@ spec:
   completionMode: Indexed
   completions: 8
   parallelism: 4
-  backoffLimit: 12
+  backoffLimit: 12 # Job-wide budget for failed pods across all indexes, including GPU churn.
   activeDeadlineSeconds: 86400
   template:
     spec:

@@ -85,10 +85,10 @@ spec:
                   --patch-shape "$PATCH_SHAPE" --split-axis "$SPLIT_AXIS" --val-fraction "$VAL_FRACTION" \
                   --epochs "$EPOCHS" --steps-per-epoch "$STEPS_PER_EPOCH" --seed "$SEED" "$@"
               fi
-              ready=$(em-recon publish-model --path "$output" --endpoint-url "$S3_ENDPOINT_URL" \
-                --destination "s3://syndb-etl/models/$MODEL_RUN_ID/")
-              printf '%s\n' "$ready" > /dev/termination-log
-              printf '%s\n' "$ready"
+              em-recon publish-model --path "$output" --endpoint-url "$S3_ENDPOINT_URL" \
+                --destination "s3://syndb-etl/models/$MODEL_RUN_ID/" > /scratch/publish-receipt.json
+              cat /scratch/publish-receipt.json > /dev/termination-log
+              cat /scratch/publish-receipt.json
           env:
             - { name: MODEL_RUN_ID, value: REPLACE_WITH_UNIQUE_RUN_ID }
             - { name: DATASET_ID, value: EMPIAR-10982/lucchi_pp }

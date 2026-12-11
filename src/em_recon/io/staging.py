@@ -174,6 +174,7 @@ def _download_empiar(source: str, output: Path) -> None:
         "--location",
         "--retry",
         "3",
+        "--retry-connrefused",
         "--connect-timeout",
         "30",
     ]

@@ -155,7 +155,8 @@ def publish_model(root: Path, destination: str, endpoint_url: str) -> dict[str, 
                 raise ValueError("destination already contains a different immutable model")
         else:
             for name in expected:
-                run([*s5, "cp", "--raw", str(root / name), prefix + name], check=True)
+                # Keep the CLI's stdout reserved for the JSON receipt.
+                run([*s5, "cp", "--raw", str(root / name), prefix + name], check=True, stdout=2)
         for name, fingerprint in expected.items():
             if _remote_fingerprint(s5, prefix + name) != fingerprint:
                 raise ValueError(f"remote model artifact checksum mismatch: {name}")
@@ -163,5 +164,5 @@ def publish_model(root: Path, destination: str, endpoint_url: str) -> dict[str, 
             with TemporaryDirectory(dir=root.parent, prefix=".tmp-model-publish-") as temporary:
                 marker = Path(temporary) / _READY
                 marker.write_text(dumps(ready, sort_keys=True) + "\n")
-                run([*s5, "cp", "--raw", str(marker), prefix + _READY], check=True)
+                run([*s5, "cp", "--raw", str(marker), prefix + _READY], check=True, stdout=2)
     return ready
