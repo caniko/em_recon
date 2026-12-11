@@ -1,4 +1,4 @@
-"""Publish immutable release trees to S3 and verify every object before readiness."""
+"""Publish immutable releases and trained models to S3 after content verification."""
 
 from concurrent.futures import ThreadPoolExecutor
 from fcntl import LOCK_EX, flock
@@ -45,14 +45,7 @@ def _remote_fingerprint(s5: list[str], uri: str) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
-def publish_release(
-    root: Path,
-    destination: str,
-    endpoint_url: str,
-    run_id: str,
-    expected_digest: str,
-) -> None:
-    """Publish a run's release once; a retry verifies an already committed release."""
+def _s3_prefix(destination: str) -> str:
     address = urlsplit(destination)
     if (
         address.scheme != "s3"
@@ -63,7 +56,18 @@ def publish_release(
         or any(part in {".", ".."} for part in address.path.split("/"))
     ):
         raise ValueError("destination must be an unambiguous s3://bucket/release-prefix/")
-    prefix = destination.rstrip("/") + "/"
+    return destination.rstrip("/") + "/"
+
+
+def publish_release(
+    root: Path,
+    destination: str,
+    endpoint_url: str,
+    run_id: str,
+    expected_digest: str,
+) -> None:
+    """Publish a run's release once; a retry verifies an already committed release."""
+    prefix = _s3_prefix(destination)
     s5 = ["s5cmd", "--endpoint-url", endpoint_url]
     # The lock is outside the release. Retries on other pods share the same RWX filesystem.
     with (root.parent / f".{root.name}.publish.lock").open("a") as lock:
@@ -125,3 +129,39 @@ def publish_release(
             if not committed:
                 run([*s5, "cp", "--raw", str(marker), prefix + _READY], check=True)
             replace(marker, root / _READY)
+
+
+def publish_model(root: Path, destination: str, endpoint_url: str) -> dict[str, str]:
+    """Upload a training export and publish readiness only after remote BLAKE3 checks."""
+    prefix = _s3_prefix(destination)
+    s5 = ["s5cmd", "--endpoint-url", endpoint_url]
+    weights = root / "model.pt"
+    receipt = root / "train-receipt.json"
+    with (root.parent / f".{root.name}.publish.lock").open("a") as lock:
+        flock(lock, LOCK_EX)
+        expected = {path.name: file_fingerprint(path) for path in (weights, receipt)}
+        if loads(receipt.read_text())["model_blake3"] != expected[weights.name][0]:
+            raise ValueError("model.pt does not match the BLAKE3 in its training receipt")
+        ready = {
+            "model_blake3": expected[weights.name][0],
+            "receipt_blake3": expected[receipt.name][0],
+        }
+        remote = _list_objects(s5, prefix)
+        committed = _READY in remote
+        if remote.keys() - (expected.keys() | {_READY}):
+            raise ValueError("destination contains unexpected objects; use a new run prefix")
+        if committed:
+            if loads(check_output([*s5, "cat", "--raw", prefix + _READY])) != ready:
+                raise ValueError("destination already contains a different immutable model")
+        else:
+            for name in expected:
+                run([*s5, "cp", "--raw", str(root / name), prefix + name], check=True)
+        for name, fingerprint in expected.items():
+            if _remote_fingerprint(s5, prefix + name) != fingerprint:
+                raise ValueError(f"remote model artifact checksum mismatch: {name}")
+        if not committed:
+            with TemporaryDirectory(dir=root.parent, prefix=".tmp-model-publish-") as temporary:
+                marker = Path(temporary) / _READY
+                marker.write_text(dumps(ready, sort_keys=True) + "\n")
+                run([*s5, "cp", "--raw", str(marker), prefix + _READY], check=True)
+    return ready

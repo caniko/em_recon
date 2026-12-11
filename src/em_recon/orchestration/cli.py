@@ -10,11 +10,10 @@ from typing import Annotated, Any, Literal, cast
 
 import numpy as np
 import typer
-from blake3 import blake3
 
 from em_recon.config import Index3, Length3, PipelineConfig
-from em_recon.io.manifest import Visibility
-from em_recon.io.publishing import publish_release
+from em_recon.io.manifest import Visibility, file_fingerprint
+from em_recon.io.publishing import publish_model, publish_release
 from em_recon.io.staging import SourceKind, fingerprint_tree, stage_input
 from em_recon.io.store import VolumeStore
 from em_recon.meshing.gpu_sparse_roi import ROIBackend, mesh_sparse_roi, require_roi_coverage
@@ -38,6 +37,12 @@ from em_recon.qc.metrics import (
     variation_of_information,
 )
 from em_recon.segmentation.models import AnalyticalEMPredictor, FloatArray, ResidualUNet3D
+from em_recon.segmentation.training import (
+    TrainingDataset,
+    TrainingDevice,
+    TrainingOptions,
+    train_organelle,
+)
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -100,12 +105,62 @@ def publish_release_command(
     publish_release(path, destination, endpoint_url, run_id, release_fingerprint)
 
 
-def _file_revision(path: Path) -> str:
-    digest = blake3()
-    with path.open("rb") as source:
-        while block := source.read(1024 * 1024):
-            digest.update(block)
-    return digest.hexdigest()
+@app.command("publish-model")
+def publish_model_command(
+    path: Annotated[Path, typer.Option()],
+    destination: Annotated[str, typer.Option()],
+    endpoint_url: Annotated[str, typer.Option()],
+) -> None:
+    """Publish trained weights and their receipt, verifying both before readiness."""
+    typer.echo(dumps(publish_model(path, destination, endpoint_url), sort_keys=True))
+
+
+@app.command("train-organelle")
+def train_organelle_command(
+    raw: Annotated[Path, typer.Option()],
+    labels: Annotated[Path, typer.Option()],
+    output_dir: Annotated[Path, typer.Option(help="New directory for weights and receipt.")],
+    dataset_id: Annotated[str, typer.Option()],
+    revision: Annotated[str, typer.Option(help="Immutable dataset revision.")],
+    license: Annotated[str, typer.Option(help="Dataset license.")],
+    raw_source: Annotated[str | None, typer.Option(help="Original raw source URI.")] = None,
+    labels_source: Annotated[str | None, typer.Option(help="Original label source URI.")] = None,
+    unknown_sentinel: Annotated[int | None, typer.Option()] = None,
+    patch_shape: Annotated[str, typer.Option(help="Patch dimensions in Z,Y,X order.")] = "16,64,64",
+    split_axis: Annotated[Literal["z", "y", "x"], typer.Option()] = "z",
+    val_fraction: Annotated[float, typer.Option(min=0.0, max=1.0, clamp=False)] = 0.2,
+    epochs: Annotated[int, typer.Option(min=1)] = 30,
+    steps_per_epoch: Annotated[int, typer.Option(min=1)] = 128,
+    learning_rate: Annotated[float, typer.Option()] = 1e-3,
+    seed: Annotated[int, typer.Option(min=0)] = 0,
+    device: Annotated[TrainingDevice, typer.Option()] = "cpu",
+) -> None:
+    """Train a single-channel organelle logit model on aligned 3D EM and labels."""
+    try:
+        z, y, x = map(int, patch_shape.split(","))
+        options = TrainingOptions(
+            patch_shape=(z, y, x),
+            split_axis=split_axis,
+            val_fraction=val_fraction,
+            epochs=epochs,
+            steps_per_epoch=steps_per_epoch,
+            learning_rate=learning_rate,
+            seed=seed,
+            device=device,
+            unknown_sentinel=unknown_sentinel,
+        )
+        dataset = TrainingDataset(
+            dataset_id=dataset_id,
+            revision=revision,
+            license=license,
+            raw_source=raw_source or str(raw.resolve()),
+            labels_source=labels_source or str(labels.resolve()),
+        )
+        logging.basicConfig(level=logging.INFO, format="%(message)s")
+        receipt = train_organelle(raw, labels, output_dir, dataset, options)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(dumps(receipt, sort_keys=True))
 
 
 def _predictor(
@@ -117,7 +172,7 @@ def _predictor(
     finalize: bool = False,
 ) -> tuple[PredictorFactory | None, str]:
     if model is not None and not reference:
-        revision = _file_revision(model)
+        revision, _ = file_fingerprint(model)
         if model_revision is not None and model_revision != revision:
             raise typer.BadParameter("--model-revision does not match model BLAKE3")
         return partial(load_torch_predictor, model, architecture), revision
