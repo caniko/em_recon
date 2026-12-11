@@ -233,7 +233,7 @@ def test_nautilus_manifests() -> None:
         assert parsed.hardware.device == "cuda" and parsed.io.sharded
 
     images = set()
-    for name in ("stage-input", "indexed", "finalize", "train-organelle"):
+    for name in ("stage-input", "indexed", "finalize", "train-organelle", "extract-instances"):
         doc = docs[f"em-recon-{name}-job"]
         assert doc["apiVersion"] == "batch/v1" and doc["kind"] == "Job"
         pod = doc["spec"]["template"]["spec"]

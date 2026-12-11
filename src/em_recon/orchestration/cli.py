@@ -36,6 +36,7 @@ from em_recon.qc.metrics import (
     to_syndb_measurement_observations,
     variation_of_information,
 )
+from em_recon.segmentation.instances import ExtractionOptions, extract_instances
 from em_recon.segmentation.models import AnalyticalEMPredictor, FloatArray, ResidualUNet3D
 from em_recon.segmentation.training import (
     TrainingDataset,
@@ -113,6 +114,41 @@ def publish_model_command(
 ) -> None:
     """Publish trained weights and their receipt, verifying both before readiness."""
     typer.echo(dumps(publish_model(path, destination, endpoint_url), sort_keys=True))
+
+
+@app.command("extract-instances")
+def extract_instances_command(
+    input_release: Annotated[Path, typer.Option()],
+    output_store: Annotated[Path, typer.Option()],
+    run_id: Annotated[str | None, typer.Option()] = None,
+    source_uri: Annotated[str | None, typer.Option()] = None,
+    layer_uri: Annotated[str | None, typer.Option()] = None,
+    channel: Annotated[int, typer.Option(min=0)] = 0,
+    threshold: Annotated[float, typer.Option()] = 0.0,
+    connectivity: Annotated[int, typer.Option(help="Voxel neighbors: 6, 18, or 26.")] = 6,
+    min_voxels: Annotated[int, typer.Option(min=1)] = 64,
+    sdf_inside: Annotated[Literal["negative", "positive"], typer.Option()] = "negative",
+    gt: Annotated[Path | None, typer.Option(help="Aligned scalar OME-Zarr or ZYX TIFF.")] = None,
+    emit_syndb_manifest: Annotated[Path | None, typer.Option()] = None,
+) -> None:
+    """Derive a new instance-label release from a finalized continuous release."""
+    if emit_syndb_manifest is not None and any(
+        emit_syndb_manifest.resolve().is_relative_to(root.resolve())
+        for root in (input_release, output_store)
+    ):
+        raise typer.BadParameter("--emit-syndb-manifest must be outside both release trees")
+    manifest = extract_instances(
+        input_release,
+        output_store,
+        run_id=run_id if run_id is not None else output_store.resolve().name,
+        source_uri=source_uri,
+        layer_uri=layer_uri,
+        options=ExtractionOptions(channel, threshold, connectivity, min_voxels, sdf_inside),
+        ground_truth=gt,
+    )
+    if emit_syndb_manifest is not None:
+        write_json(emit_syndb_manifest, manifest.model_dump(mode="json"))
+    typer.echo((output_store / "instance-summary.json").read_text().rstrip())
 
 
 @app.command("train-organelle")
@@ -227,7 +263,7 @@ def run(
     if emit_syndb_manifest is not None and settings.segmentation.mode == "organelle_continuous":
         raise typer.BadParameter(
             "--emit-syndb-manifest requires single-channel unsigned instance labels; "
-            "use em-recon mesh-roi for continuous float32 SDF or logits"
+            "use em-recon extract-instances on the finalized continuous release"
         )
     if chunks_only and finalize_only:
         raise typer.BadParameter("--finalize-only and --chunks-only are mutually exclusive")

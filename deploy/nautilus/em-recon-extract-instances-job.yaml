@@ -1,0 +1,84 @@
+# Pin an image that contains extract-instances. Use a new Job name and INSTANCE_RUN_ID.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: em-recon-extract-instances
+  namespace: syndb
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      imagePullSecrets: [{ name: dockerhub-credentials }]
+      containers:
+        - name: extract
+          image: docker.io/caniko/em-recon@sha256:REPLACE_WITH_IMAGE_DIGEST
+          terminationMessagePolicy: FallbackToLogsOnError
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              for component in "$DATASET_ID" "$RUN_ID" "$INSTANCE_RUN_ID"; do
+                case "$component" in
+                  [!a-zA-Z0-9]*|*[!a-zA-Z0-9._-]*|'')
+                    echo 'Use nonempty dataset and run IDs with letters, digits, dot, underscore or hyphen' >&2
+                    exit 1 ;;
+                esac
+              done
+              test "$RUN_ID" != "$INSTANCE_RUN_ID" || {
+                echo 'INSTANCE_RUN_ID must differ from the source RUN_ID' >&2; exit 1;
+              }
+              prefix="s3://syndb-etl/em-recon-releases/$DATASET_ID"
+              source="$prefix/$RUN_ID/"
+              destination="$prefix/$INSTANCE_RUN_ID/"
+              release="/shared/instances/$DATASET_ID/$INSTANCE_RUN_ID/release"
+
+              s5cmd --endpoint-url "$S3_ENDPOINT_URL" head "${source}.ready" >/dev/null
+              mkdir /scratch/source
+              s5cmd --endpoint-url "$S3_ENDPOINT_URL" cp "${source}*" /scratch/source/
+              test -f /scratch/source/.ready
+              em-recon extract-instances --input-release /scratch/source --output-store "$release" \
+                --source-uri "$source" --layer-uri "${destination}segmentation" \
+                --run-id "$INSTANCE_RUN_ID" --channel "$CHANNEL" --threshold "$THRESHOLD" \
+                --connectivity "$CONNECTIVITY" --min-voxels "$MIN_VOXELS" --sdf-inside "$SDF_INSIDE"
+
+              # Keep the derived tree on RWX so publish retries reuse the same fingerprint.
+              digest=$(em-recon fingerprint-tree --path "$release")
+              em-recon publish-release --path "$release" --destination "$destination" \
+                --endpoint-url "$S3_ENDPOINT_URL" --run-id "$INSTANCE_RUN_ID" \
+                --release-fingerprint "$digest"
+              printf '%s\n' "$digest" > /dev/termination-log
+          env:
+            - { name: DATASET_ID, value: REPLACE_WITH_DATASET_ID }
+            - { name: RUN_ID, value: REPLACE_WITH_FINALIZED_CONTINUOUS_RUN_ID }
+            - { name: INSTANCE_RUN_ID, value: REPLACE_WITH_UNIQUE_INSTANCE_RUN_ID }
+            - { name: CHANNEL, value: "0" }
+            - { name: THRESHOLD, value: "0.0" }
+            - { name: CONNECTIVITY, value: "6" }
+            - { name: MIN_VOXELS, value: "64" }
+            - { name: SDF_INSIDE, value: negative }
+            - { name: TMPDIR, value: /scratch }
+            - { name: S3_ENDPOINT_URL, value: http://rook-ceph-rgw-nautiluss3.rook }
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: syndb-api-secrets, key: s3_access_key_id }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: syndb-api-secrets, key: s3_secret_key }
+          resources:
+            # Size memory for global labeling (at least 9 bytes/voxel plus component tables).
+            requests: { cpu: "5", memory: 34Gi, ephemeral-storage: 30Gi }
+            limits: { cpu: "6", memory: 40Gi, ephemeral-storage: 36Gi }
+          volumeMounts:
+            - { name: shared, mountPath: /shared }
+            - { name: scratch, mountPath: /scratch }
+      volumes:
+        - name: shared
+          persistentVolumeClaim:
+            claimName: em-recon-shared-rwx
+        - name: scratch
+          emptyDir:
+            sizeLimit: 30Gi
