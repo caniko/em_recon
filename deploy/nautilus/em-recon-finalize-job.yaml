@@ -27,7 +27,7 @@ spec:
               em-recon run --config "/config/$CONFIG_PRESET" --input-store "$input" \
                 --output-store "$release" --checkpoint-dir "/shared/$RUN_ID/checkpoints" \
                 --dataset-id "$DATASET_ID" --revision "$REVISION" --license "$DATA_LICENSE" \
-                --orchestrator k8s_indexed --layer-uri "${destination}segmentation" \
+                --orchestrator k8s_indexed --release-uri "$destination" \
                 --finalize-only --model-revision "$MODEL_BLAKE3" \
                 --input-fingerprint "$INPUT_TREE_BLAKE3" --no-geometry
               RELEASE_BLAKE3=$(em-recon fingerprint-tree --path "$release")

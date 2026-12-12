@@ -6,6 +6,13 @@ metadata:
   namespace: syndb
 spec:
   backoffLimit: 3
+  podFailurePolicy:
+    rules:
+      - action: FailJob
+        onExitCodes:
+          containerName: extract
+          operator: In
+          values: [65]
   activeDeadlineSeconds: 86400
   template:
     spec:
@@ -40,10 +47,15 @@ spec:
               mkdir /scratch/source
               s5cmd --endpoint-url "$S3_ENDPOINT_URL" cp "${source}*" /scratch/source/
               test -f /scratch/source/.ready
+              set --
+              if [ -n "$SEED_THRESHOLD" ]; then
+                set -- --seed-threshold "$SEED_THRESHOLD"
+              fi
               em-recon extract-instances --input-release /scratch/source --output-store "$release" \
                 --source-uri "$source" --layer-uri "${destination}segmentation" \
                 --run-id "$INSTANCE_RUN_ID" --channel "$CHANNEL" --threshold "$THRESHOLD" \
-                --connectivity "$CONNECTIVITY" --min-voxels "$MIN_VOXELS" --sdf-inside "$SDF_INSIDE"
+                --connectivity "$CONNECTIVITY" --min-voxels "$MIN_VOXELS" --sdf-inside "$SDF_INSIDE" \
+                --max-instance-fraction "$MAX_INSTANCE_FRACTION" "$@"
 
               # Keep the derived tree on RWX so publish retries reuse the same fingerprint.
               digest=$(em-recon fingerprint-tree --path "$release")
@@ -60,6 +72,8 @@ spec:
               }
             - { name: CHANNEL, value: "0" }
             - { name: THRESHOLD, value: "0.0" }
+            - { name: SEED_THRESHOLD, value: "" }
+            - { name: MAX_INSTANCE_FRACTION, value: "0.90" }
             - { name: CONNECTIVITY, value: "6" }
             - { name: MIN_VOXELS, value: "64" }
             - { name: SDF_INSIDE, value: negative }
@@ -75,7 +89,7 @@ spec:
               valueFrom:
                 secretKeyRef: { name: syndb-api-secrets, key: s3_secret_key }
           resources:
-            # Size memory for global labeling (at least 9 bytes/voxel plus component tables).
+            # Global labeling: 9 bytes/voxel, 10 with seeds, plus tables and I/O buffers.
             requests: { cpu: "5", memory: 34Gi, ephemeral-storage: 30Gi }
             limits: { cpu: "6", memory: 40Gi, ephemeral-storage: 36Gi }
           volumeMounts:

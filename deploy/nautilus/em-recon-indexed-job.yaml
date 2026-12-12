@@ -62,7 +62,7 @@ spec:
                 --output-store "/shared/$RUN_ID/release" --checkpoint-dir "/shared/$RUN_ID/checkpoints" \
                 --dataset-id "$DATASET_ID" --revision "$REVISION" --license "$DATA_LICENSE" \
                 --model /scratch/model.pt --model-revision "$MODEL_BLAKE3" \
-                --orchestrator k8s_indexed --layer-uri "$SYNDB_LAYER_URI" \
+                --orchestrator k8s_indexed --release-uri "s3://syndb-etl/em-recon-releases/$DATASET_ID/$RUN_ID/" \
                 --chunks-only --input-fingerprint "$INPUT_TREE_BLAKE3"
           env:
             - name: JOB_COMPLETION_INDEX
@@ -95,10 +95,6 @@ spec:
             - { name: REVISION, value: REPLACE_WITH_SOURCE_REVISION }
             - { name: DATA_LICENSE, value: REPLACE_WITH_DATASET_LICENSE }
             - { name: CONFIG_PRESET, value: fibsem_isotropic.yaml }
-            - {
-                name: SYNDB_LAYER_URI,
-                value: "s3://syndb-etl/em-recon-releases/$(DATASET_ID)/$(RUN_ID)/segmentation",
-              }
           resources:
             requests:
               cpu: "5"
