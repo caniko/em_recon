@@ -194,12 +194,17 @@ def _run_options(tmp_path: Path, source: VolumeStore) -> list[str]:
     ]
 
 
+@pytest.mark.parametrize("product", ["continuous", "segmentation"])
 def test_chunks_only_then_weightless_finalize(
+    product: str,
     pipeline: tuple[PipelineConfig, VolumeStore],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config, source = pipeline
+    if product == "continuous":
+        settings = config.segmentation.model_copy(update={"mode": "organelle_continuous"})
+        config = config.model_copy(update={"segmentation": settings})
     path = tmp_path / "config.yaml"
     runner = CliRunner()
     config.to_yaml(path)
@@ -210,6 +215,8 @@ def test_chunks_only_then_weightless_finalize(
         fingerprint,
         "--orchestrator",
         "k8s_indexed",
+        "--release-uri",
+        "s3://bucket/em/run/",
     ]
     for index in range(2):
         result = runner.invoke(
@@ -237,7 +244,9 @@ def test_chunks_only_then_weightless_finalize(
     manifest_bytes = (release / "release-manifest.json").read_bytes()
     manifest = ReleaseManifest.model_validate_json(manifest_bytes)
     assert manifest.volume_shape == source.shape and manifest.voxel_resolution_nm == _SPACING
-    labels = release / "segmentation"
+    assert manifest.layer_name == product
+    assert manifest.layer_uri == f"s3://bucket/em/run/{product}"
+    labels = release / product
     assert loads((labels / "zarr.json").read_text())["attributes"]["ome"]["version"] == "0.5"
     assert loads((labels / "0/zarr.json").read_text())["codecs"][0]["name"] == "sharding_indexed"
     assert manifest.blake3_hex == fingerprint_tree(labels)
@@ -248,6 +257,8 @@ def test_chunks_only_then_weightless_finalize(
     assert (release / "release-manifest.json").read_bytes() == manifest_bytes
     both = runner.invoke(app, [*common, "--finalize-only", "--chunks-only"])
     assert both.exit_code == 2 and "mutually exclusive" in both.output
+    conflict = runner.invoke(app, [*common, "--layer-uri", "s3://bucket/em/other"])
+    assert conflict.exit_code == 2 and "mutually exclusive" in conflict.output
 
 
 def test_checkpoint_rejects_replaced_bytes_at_same_path(

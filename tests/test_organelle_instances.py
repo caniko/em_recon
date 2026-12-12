@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from em_recon.config import IOConfig, StorageFormat
 from em_recon.io.manifest import ReleaseManifest, file_fingerprint, tree_fingerprint
+from em_recon.io.publishing import publish_release
 from em_recon.io.store import VolumeStore
 from em_recon.orchestration.cli import app
 from em_recon.segmentation.instances import ExtractionOptions, extract_instances
@@ -82,6 +83,9 @@ def test_two_spheres_with_syn_db_handoff(tmp_path: Path) -> None:
     assert report["min_voxels"] == 64
     assert report["threshold"] == 0.0
     assert report["total_foreground_voxels"] == 123 + 257
+    assert report["largest_instance_voxels"] == 257
+    assert report["largest_instance_fraction"] == pytest.approx(257 / 380)
+    assert report["foreground_fraction"] == pytest.approx(380 / np.prod(shape))
     assert report["instance_volume_um3"] == pytest.approx(
         {"min": 123 * 6e-6, "median": 190 * 6e-6, "max": 257 * 6e-6}
     )
@@ -145,6 +149,86 @@ def test_precomputed_continuous_release(tmp_path: Path) -> None:
     )
     np.testing.assert_array_equal(labels.read_region((0, 0, 0), labels.shape), [[[1, 1, 0, 2]]])
     assert loads((labels.path / "zarr.json").read_text())["attributes"]["ome"]["version"] == "0.5"
+
+
+@pytest.mark.parametrize(("kind", "sign"), [("logits", 1), ("sdf", -1)])
+def test_seeded_flood_separates_bridge_and_excludes_unseeded_island(
+    tmp_path: Path, kind: str, sign: int
+) -> None:
+    values = np.full((71, 2, 2), -1, dtype=np.float32)
+    values[60:68, 0, 0] = 0.25
+    values[[60, 67, 70], 0, 0] = [2, 2, 0.25]
+    source = _release(tmp_path / "source", sign * values, kind)
+    output = tmp_path / "derived"
+    args = ("--seed-threshold", str(sign), "--min-voxels", "1")
+    report = _invoke(source, output, *args)
+    assert report["instance_count"] == 2
+    assert report["largest_instance_fraction"] == 0.5
+    labels = VolumeStore.open(output / "segmentation")
+    expected = np.zeros(values.shape, dtype=np.uint32)
+    expected[60:64, 0, 0] = 1
+    expected[64:68, 0, 0] = 2
+    np.testing.assert_array_equal(labels.read_region((0, 0, 0), labels.shape), expected)
+    assert _invoke(source, output, *args, "--max-instance-fraction", "0.5") == report
+    with pytest.raises(ValueError, match="unrelated"):
+        extract_instances(source, output, run_id="derived", options=ExtractionOptions(min_voxels=1))
+    with pytest.raises(ValueError, match="strictly inside"):
+        extract_instances(
+            source,
+            tmp_path / "invalid",
+            run_id="bad",
+            options=ExtractionOptions(seed_threshold=-sign),
+        )
+
+
+@pytest.mark.parametrize("value", [-1, 1])
+def test_qc_blocks_empty_and_dominant_releases_on_retry(tmp_path: Path, value: int) -> None:
+    source = _release(tmp_path / "source", np.full((4, 4, 4), value, dtype=np.float32))
+    output = tmp_path / "derived"
+    handoff = tmp_path / "handoff.json"
+    args = [
+        "extract-instances",
+        "--input-release",
+        str(source),
+        "--output-store",
+        str(output),
+        "--max-instance-fraction",
+        "0.90",
+        "--emit-syndb-manifest",
+        str(handoff),
+    ]
+    for _ in range(2):
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 65
+        assert ("nonempty" if value < 0 else "100.00%") in result.output
+        assert not handoff.exists()
+        assert not (output / ".ready").exists()
+    report = loads((output / "instance-summary.json").read_text())
+    assert report["largest_instance_fraction"] == (None if value < 0 else 1.0)
+
+
+def test_seeded_flood_tie_and_no_seeds(tmp_path: Path) -> None:
+    values = np.array([[[2, 0, 0, 0, 2]]], dtype=np.float32)
+    source = _release(tmp_path / "source", values)
+    output = tmp_path / "derived"
+    _invoke(source, output, "--min-voxels", "1", "--seed-threshold", "2")
+    labels = VolumeStore.open(output / "segmentation")
+    np.testing.assert_array_equal(labels.read_region((0, 0, 0), labels.shape), [[[1, 1, 2, 2, 2]]])
+    empty = _invoke(source, tmp_path / "empty", "--min-voxels", "1", "--seed-threshold", "3")
+    assert empty["total_foreground_voxels"] == 0
+    assert empty["largest_instance_fraction"] is None
+
+
+def test_publish_rejects_missing_continuous_layer_target(tmp_path: Path) -> None:
+    source = _release(tmp_path / "source", np.ones((2, 2, 2), dtype=np.float32))
+    path = source / "release-manifest.json"
+    prefix = "s3://bucket/release/"
+    path.write_text(dumps({**loads(path.read_text()), "layer_uri": prefix + "segmentation"}))
+    with pytest.raises(ValueError, match="missing release layer"):
+        publish_release(
+            source, prefix, "http://unused", "run", tree_fingerprint(source).tree_blake3
+        )
+    assert not (source / ".ready").exists()
 
 
 def test_corrupt_source_does_not_create_release(tmp_path: Path) -> None:

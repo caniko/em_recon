@@ -78,6 +78,12 @@ def publish_release(
         manifest = ReleaseManifest.model_validate_json((root / "release-manifest.json").read_text())
         if loads((root / "run.json").read_text())["output_kind"] != "global":
             raise ValueError("only finalized global releases can be published")
+        if manifest.layer_uri.startswith(prefix):
+            product = manifest.layer_uri.removeprefix(prefix).rstrip("/")
+            if product not in {"continuous", "segmentation"} or not (root / product).is_dir():
+                raise ValueError(
+                    f"manifest points to a missing release layer: {manifest.layer_uri}"
+                )
         sidecar = fingerprint.sidecar(
             dataset_id=manifest.dataset_id, run_id=run_id, revision=manifest.revision
         )

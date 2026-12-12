@@ -82,12 +82,27 @@ the cutoff, `--sdf-inside positive` for the opposite SDF sign, and
 scalar OME-Zarr or ZYX TIFF label volume and reports binary Dice and IoU after
 filtering; TIFF alignment is the caller's responsibility.
 
+For touching objects, `--seed-threshold` starts a separate label at each
+connected high-confidence core. Use a higher cutoff for logits or positive
+SDF interiors, a lower one for negative interiors. Each step grows labels
+one voxel neighbor within the foreground. The higher ID wins ties. Growth
+uses voxel steps, not physical distance. Unseeded islands drop out and the
+minimum size applies after growth. Check splits against reviewed instances:
+binary Dice and IoU cannot distinguish a merge from a correct split.
+
+The Nautilus extraction Job stops before upload on empty output or when one
+instance exceeds `MAX_INSTANCE_FRACTION` (default `0.90`) of retained foreground.
+This is a review threshold, not a measure of accuracy. The CLI applies it only
+with `--max-instance-fraction`. On rejection the CLI keeps the local summary,
+emits no SynDB handoff and exits with code 65. The Job does not retry that
+exit code. Set `SEED_THRESHOLD` only after calibration.
+
 The new release holds `segmentation/`, `instance-summary.json`, and
 `release-manifest.json` (the SynDB handoff schema). The source is not modified.
 On Nautilus, use the [CPU extraction Job](deploy/nautilus/em-recon-extract-instances-job.yaml)
 after the continuous release is ready. Set a distinct `INSTANCE_RUN_ID` and
-size memory for global labeling (at least 9 bytes per voxel plus component
-tables) and scratch for the source release. The Job verifies the source
+size memory for global labeling (9 bytes per voxel, 10 with seeds, plus
+component tables and I/O buffers) and scratch for the source. The Job verifies the source
 fingerprint and writes the derived release's `.ready` only after verifying
 the uploaded objects.
 
@@ -107,8 +122,10 @@ The Job uploads `model.pt` and `train-receipt.json` under
 `s3://syndb-etl/models/$MODEL_RUN_ID/`, checks both objects by BLAKE3 and
 writes `.ready` last. Wait for Job success. Pass the published model URI and
 the marker's `model_blake3` as `MODEL_URI` and `MODEL_BLAKE3` in the Indexed Job.
-Use the same organelle preset in the finalizer and point its `--layer-uri` at
-`${destination}continuous`, not `${destination}segmentation`.
+Use the same preset and `--release-uri` in the Indexed Job and finalizer.
+Pass the release root, not a layer path. `run` appends `continuous` for
+organelle fields and `segmentation` for labels. Use `--layer-uri` instead
+only when you need to specify the full layer address.
 
 ## Indexed jobs on Nautilus
 

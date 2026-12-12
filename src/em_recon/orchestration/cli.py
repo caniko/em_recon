@@ -125,6 +125,12 @@ def extract_instances_command(
     layer_uri: Annotated[str | None, typer.Option()] = None,
     channel: Annotated[int, typer.Option(min=0)] = 0,
     threshold: Annotated[float, typer.Option()] = 0.0,
+    seed_threshold: Annotated[
+        float | None, typer.Option(help="Grow separate high-confidence cores inside foreground.")
+    ] = None,
+    max_instance_fraction: Annotated[
+        float | None, typer.Option(min=0, max=1, help="Block handoff above this foreground share.")
+    ] = None,
     connectivity: Annotated[int, typer.Option(help="Voxel neighbors: 6, 18, or 26.")] = 6,
     min_voxels: Annotated[int, typer.Option(min=1)] = 64,
     sdf_inside: Annotated[Literal["negative", "positive"], typer.Option()] = "negative",
@@ -132,6 +138,8 @@ def extract_instances_command(
     emit_syndb_manifest: Annotated[Path | None, typer.Option()] = None,
 ) -> None:
     """Derive a new instance-label release from a finalized continuous release."""
+    if max_instance_fraction is not None and not isfinite(max_instance_fraction):
+        raise typer.BadParameter("--max-instance-fraction must be finite")
     if emit_syndb_manifest is not None and any(
         emit_syndb_manifest.resolve().is_relative_to(root.resolve())
         for root in (input_release, output_store)
@@ -143,12 +151,27 @@ def extract_instances_command(
         run_id=run_id if run_id is not None else output_store.resolve().name,
         source_uri=source_uri,
         layer_uri=layer_uri,
-        options=ExtractionOptions(channel, threshold, connectivity, min_voxels, sdf_inside),
+        options=ExtractionOptions(
+            channel, threshold, connectivity, min_voxels, sdf_inside, seed_threshold
+        ),
         ground_truth=gt,
     )
+    summary = (output_store / "instance-summary.json").read_text().rstrip()
+    typer.echo(summary)
+    if max_instance_fraction is not None:
+        share = loads(summary).get("largest_instance_fraction")
+        if share is None or share > max_instance_fraction:
+            reason = (
+                "QC requires a nonempty release with instance fractions"
+                if share is None
+                else f"largest instance occupies {share:.2%} of foreground, exceeding "
+                f"{max_instance_fraction:.2%}; review the extraction before handoff"
+            )
+            typer.echo(reason, err=True)
+            # EX_DATAERR: retrying the same immutable input cannot correct a QC failure.
+            raise typer.Exit(code=65)
     if emit_syndb_manifest is not None:
         write_json(emit_syndb_manifest, manifest.model_dump(mode="json"))
-    typer.echo((output_store / "instance-summary.json").read_text().rstrip())
 
 
 @app.command("train-organelle")
@@ -248,10 +271,19 @@ def run(
     input_fingerprint: Annotated[str | None, typer.Option()] = None,
     geometry: Annotated[bool, typer.Option("--geometry/--no-geometry")] = True,
     layer_uri: Annotated[str | None, typer.Option()] = None,
+    release_uri: Annotated[
+        str | None, typer.Option(help="Release root; append the configured product directory.")
+    ] = None,
     emit_syndb_manifest: Annotated[Path | None, typer.Option()] = None,
 ) -> None:
     """Run the hybrid pipeline and write its output and manifest."""
     settings = PipelineConfig.from_yaml(config)
+    continuous = settings.segmentation.mode == "organelle_continuous"
+    if release_uri is not None:
+        if layer_uri is not None:
+            raise typer.BadParameter("--release-uri and --layer-uri are mutually exclusive")
+        product = "continuous" if continuous else "segmentation"
+        layer_uri = f"{release_uri.rstrip('/')}/{product}"
     if orchestrator is not None:
         settings = settings.model_copy(
             update={"hardware": settings.hardware.model_copy(update={"orchestrator": orchestrator})}
@@ -260,7 +292,7 @@ def run(
         chunks_only or (settings.hardware.orchestrator == "k8s_indexed" and not finalize_only)
     ):
         raise typer.BadParameter("emit a SynDB manifest only for a finalized release")
-    if emit_syndb_manifest is not None and settings.segmentation.mode == "organelle_continuous":
+    if emit_syndb_manifest is not None and continuous:
         raise typer.BadParameter(
             "--emit-syndb-manifest requires single-channel unsigned instance labels; "
             "use em-recon extract-instances on the finalized continuous release"

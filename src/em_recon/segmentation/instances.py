@@ -29,6 +29,7 @@ class ExtractionOptions:
     connectivity: int = 6
     min_voxels: int = 64
     sdf_inside: Literal["negative", "positive"] = "negative"
+    seed_threshold: float | None = None
 
     def __post_init__(self) -> None:
         if self.channel < 0 or self.min_voxels < 1:
@@ -37,6 +38,8 @@ class ExtractionOptions:
             raise ValueError("connectivity must be 6, 18, or 26")
         if not isfinite(self.threshold):
             raise ValueError("threshold must be finite")
+        if self.seed_threshold is not None and not isfinite(self.seed_threshold):
+            raise ValueError("seed_threshold must be finite")
 
 
 def _json(path: Path, value: Any) -> None:
@@ -65,6 +68,46 @@ def _truth(path: Path, source: VolumeStore) -> VolumeStore | Array:
     return data
 
 
+def _grow_seeds(
+    seeds: np.typing.NDArray[np.bool_], foreground: np.typing.NDArray[np.bool_], structure: Array
+) -> np.typing.NDArray[np.uint32]:
+    """Flood the threshold mask in synchronous voxel steps, never crossing background."""
+    labels = np.empty(seeds.shape, dtype=np.uint32)
+    count = ndimage.label(seeds, structure=structure, output=labels)
+    if not count:
+        return labels
+    # Reuse the two masks as the unassigned set and the current frontier.
+    np.logical_not(seeds, out=seeds)
+    foreground &= seeds
+    if not foreground.any():
+        return labels
+    neighbors = np.empty_like(labels)
+    while True:
+        # Already assigned voxels never change. The larger ID wins equal-distance ties.
+        ndimage.maximum_filter(labels, footprint=structure, output=neighbors, mode="constant")
+        np.logical_and(foreground, neighbors, out=seeds)
+        if not seeds.any():
+            break
+        np.copyto(labels, neighbors, where=seeds)
+        foreground[seeds] = False
+    return labels
+
+
+def _component_counts(
+    components: np.typing.NDArray[np.intp | np.uint32],
+) -> np.typing.NDArray[np.intp]:
+    if components.dtype == np.intp:
+        return np.bincount(components.ravel())
+    # bincount casts uint32 to intp. Bound that temporary independently of volume size.
+    flat = components.ravel()
+    counts = np.zeros(int(flat.max()) + 1, dtype=np.intp)
+    block = 1 << 22
+    for start in range(0, flat.size, block):
+        partial = np.bincount(flat[start : start + block])
+        counts[: partial.size] += partial
+    return counts
+
+
 def _write_instances(
     field: VolumeStore,
     output: Path,
@@ -73,8 +116,13 @@ def _write_instances(
     truth: VolumeStore | Array | None,
     io: IOConfig,
 ) -> tuple[VolumeStore, dict[str, Any]]:
-    # Label globally so connectivity never stops at a storage boundary. Read only
-    # one channel, in tiles; the dense work arrays are one bool and one intp per voxel.
+    # Label globally so connectivity never stops at a storage boundary.
+    cutoff = options.seed_threshold
+    if cutoff is not None and (
+        cutoff >= options.threshold if negative_inside else cutoff <= options.threshold
+    ):
+        raise ValueError("seed threshold must be strictly inside the foreground threshold")
+    seeds = np.empty(field.shape, dtype=np.bool_) if cutoff is not None else None
     foreground = np.empty(field.shape, dtype=np.bool_)
     compare = np.less_equal if negative_inside else np.greater_equal
     for origin, shape in field.iter_chunk_grid(io.shard_shape):
@@ -83,15 +131,17 @@ def _write_instances(
             raise ValueError("continuous channel contains nonfinite values")
         region = tuple(slice(o, o + n) for o, n in zip(origin, shape, strict=True))
         compare(values, options.threshold, out=foreground[region])
+        if seeds is not None and cutoff is not None:
+            compare(values, cutoff, out=seeds[region])
         del values
-    components = np.empty(field.shape, dtype=np.intp)
-    ndimage.label(
-        foreground,
-        structure=ndimage.generate_binary_structure(3, _CONNECTIVITY[options.connectivity]),
-        output=components,
-    )
-    del foreground
-    counts = np.bincount(components.ravel())
+    structure = ndimage.generate_binary_structure(3, _CONNECTIVITY[options.connectivity])
+    if seeds is None:
+        components: np.typing.NDArray[np.intp | np.uint32] = np.empty(field.shape, dtype=np.intp)
+        ndimage.label(foreground, structure=structure, output=components)
+    else:
+        components = _grow_seeds(seeds, foreground, structure)
+    del foreground, seeds
+    counts = _component_counts(components)
     counts[0] = 0
     keep = counts >= options.min_voxels
     num_kept = int(np.count_nonzero(keep))
@@ -101,14 +151,19 @@ def _write_instances(
     remap[keep] = np.arange(1, num_kept + 1, dtype=np.uint32)
     sizes = counts[keep]
     voxel_um3 = prod(field.resolution_nm) / 1e9
+    total_voxels = int(sizes.sum())
+    largest = int(sizes.max()) if num_kept else 0
     summary: dict[str, Any] = {
         **asdict(options),
         "instance_count": num_kept,
-        "total_foreground_voxels": int(sizes.sum()),
+        "total_foreground_voxels": total_voxels,
+        "foreground_fraction": total_voxels / components.size,
+        "largest_instance_voxels": largest,
+        "largest_instance_fraction": largest / total_voxels if total_voxels else None,
         "instance_volume_um3": {
             "min": float(sizes.min()) * voxel_um3 if num_kept else None,
             "median": float(np.median(sizes)) * voxel_um3 if num_kept else None,
-            "max": float(sizes.max()) * voxel_um3 if num_kept else None,
+            "max": largest * voxel_um3 if num_kept else None,
         },
     }
     del counts, keep, sizes
@@ -202,7 +257,7 @@ def extract_instances(
             "manifest": source_manifest.model_dump(mode="json"),
         },
         "field_kind": kind,
-        "extraction": asdict(options),
+        "extraction": {key: value for key, value in asdict(options).items() if value is not None},
         "ground_truth": None,
     }
     if ground_truth is not None:
